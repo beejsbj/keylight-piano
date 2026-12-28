@@ -29,12 +29,11 @@ bundles are in `renderer/vendor/onnxruntime-web/ThirdPartyNotices.txt`. Files an
 `scripts/vendor-onnxruntime.sh`.
 
 ## Music2MIDI — MIT code
-The piano cover (renderer/piano-cover-core.js and `ios/Keylight/PianoCover*.swift`) reimplements the audio front end and
-token format of [Music2MIDI](https://github.com/ytinyui/music2midi) (MIT, pinned commit in `tools/music2midi/`), and the
-build scripts in `tools/music2midi/` convert its model. The converted model files are not in this repository: they come
-from `tools/music2midi/fetch-and-build-onnx.sh` and are copied into the packaged app by `scripts/package.sh` and
-`scripts/package-win.js`. The checkpoint (release 0.1.0) states no licence of its own; the author's confirmation that the
-MIT licence covers it is requested before a release ships it (`docs/MUSIC2MIDI-PLAN.md`).
+The optional piano cover feature uses an audio front end and token format based on
+[Music2MIDI](https://github.com/ytinyui/music2midi/tree/e0d31d6606a04c6fde35e5a2e753daf155c20dfe)
+by ytinyui. The MIT notice for the code is in `LICENSES/Music2MIDI-MIT.txt`. This release omits the optional
+model weights. Local builds can supply them separately. The code licence alone does not establish
+licensing terms for those weights.
 
 ## TensorFlow.js — Apache License 2.0 (parts of tfjs-layers: MIT)
 Bundled in `renderer/vendor/transcribe.js` (4.22.0, plus the 3.21.0 copy Basic Pitch
@@ -75,37 +74,35 @@ Project Authors (https://github.com/adobe-fonts/source-serif). It sets the song 
 The iPhone, iPad and Android apps use their own system fonts and do not include it.
 Licence text in `renderer/fonts/SourceSerif4-OFL.txt`.
 
-## Ultraleap LeapC structure layouts — Apache License 2.0 (experimental tester builds)
+## Ultraleap LeapC structure layouts (Apache License 2.0)
 
 `native/leapc_abi.h` re-declares a few LeapC structures and function types, with the field
 order and widths taken from the Apache-2.0 `LeapC.cs` binding in Ultraleap's UnityPlugin
-(Copyright Ultraleap, Inc.). The helper loads the user's own installed Ultraleap runtime at
-run time; no Ultraleap or ROLI library, driver or SDK is included or redistributed.
+(Copyright Ultraleap, Inc.). The Mac helper loads the user's installed LeapC library at
+runtime. The app does not include a tracking library, driver or SDK. The Apache 2.0 text
+is in `renderer/models/basic-pitch/LICENSE`.
 
 ## blocksd — ISC
 
-Keylight's JavaScript key renderer uses LittleFoot bytecode and heap transport adapted from blocksd
-v0.8.0 by hyperb1iss, under the ISC licence in `LICENSES/blocksd-ISC.txt`.
+Keylight's JavaScript keyboard lights use a LittleFoot bytecode program and heap transport
+adapted from [blocksd v0.8.0](https://github.com/hyperb1iss/blocksd/tree/v0.8.0/src/blocksd)
+by hyperb1iss (Stefanie Jane). The full ISC notice is in `LICENSES/blocksd-ISC.txt`.
 
-The Mac app carries [blocksd](https://github.com/hyperb1iss/blocksd) v0.6.0 (Copyright (c) 2025-2026
-hyperb1iss (Stefanie Jane)), the daemon that drives the per-key lights, as a frozen program in
-`Contents/Resources/blocksd`. blocksd itself is ISC-licensed: `LICENSES/blocksd-ISC.txt`. Keylight applies
-one small patch (it adds `button_id` to blocksd's button events) when it builds the daemon
-(`scripts/build-blocksd.sh`). It runs as a child process of the app; it is not linked into it.
+The packet format, remote heap and LittleFoot instructions follow the published
+[roli_blocks_basics module](https://github.com/WeAreROLI/roli_blocks_basics/tree/212ba4e237638b9ae8c2a4f76dd2070110392031)
+by ROLI Ltd. Its ISC copyright and permission notice is in `LICENSES/ROLI-Blocks-ISC.txt`.
+Keylight sends commands directly over MIDI. This distribution includes neither the blocksd
+daemon nor ROLI Connect.
 
-It also contains CPython 3.13 (Python Software Foundation licence), PyInstaller's bootloader (GPL-2.0-or-later
-with the exception that allows distributing the programs it builds under any licence), python-rtmidi with
-RtMidi (MIT), pydantic and pydantic-core, typer, rich and their helpers (MIT, BSD, ISC, PSF). The table of
-packages with versions and every licence text is in `LICENSES/blocksd-dependencies.md`.
+The Mac app carries [blocksd](https://github.com/hyperb1iss/blocksd) v0.6.0 only in optional
+diagnostic builds that add the service to `Contents/Resources/blocksd`. The build script
+`scripts/build-blocksd.sh` adds `button_id` to button events. The service runs as a child
+process. Its ISC notice is in `LICENSES/blocksd-ISC.txt`.
 
-Provenance, not settled: blocksd's own documentation says its protocol code was reverse-engineered
-from ROLI's JUCE SDK source (the `roli_blocks_basics` module) and from extracted ROLI Connect installers,
-and that its LittleFoot opcode table is based on that source. JUCE is itself dual-licensed (GPL/commercial),
-and ROLI Connect is proprietary. We checked that blocksd's repository carries an ISC licence file and ISC
-metadata and that its source has no GPL or JUCE copyright headers; we did not compare it with the JUCE
-source, and we cannot rule out that parts descend from it. The ISC grant is the blocksd author's to give;
-if that ever turns out to be wrong, the daemon can be taken out of the app (Keylight lights keys from
-plain MIDI notes without it) or replaced.
+It also contains CPython 3.13 (Python Software Foundation licence), PyInstaller's bootloader
+(GPL-2.0-or-later with a distribution exception), python-rtmidi with RtMidi (MIT), pydantic,
+pydantic-core, typer, rich and their dependencies. See `LICENSES/blocksd-dependencies.md`
+for the versions and licence texts.
 
 ## Electron
 The app runs on [Electron](https://www.electronjs.org) (MIT), with Chromium and its
@@ -114,15 +111,10 @@ components; their licences travel with the app as `electron-LICENSE` and
 written with [resedit](https://github.com/jet2jet/resedit-js) (MIT), a build tool that
 is not bundled.
 
-## blocksd
-The key lights on a Mac are driven by [blocksd](https://github.com/hyperb1iss/blocksd) by
-hyperb1iss, installed separately (not bundled). The LED command framing follows the
-public notes of the LUMI-lights project and the JUCE BLOCKS protocol definitions.
-
 ## Songs and artwork
 Six of the built-in songs, the Keylight Originals (`renderer/songs/original-*.xml`), are new pieces
 written for this project with the help of an AI model and are distributed under GPL-3.0-or-later.
-The others are public-domain compositions; the arrangements in `renderer/songs/`
+The other MusicXML arrangements in `renderer/songs/` use public-domain music. They
 were written for this project and are distributed under GPL-3.0-or-later. The cover art in
 `renderer/covers/` and the app icon were made with AI image tools for this project and,
 to the extent anyone holds rights in them, are distributed under GPL-3.0-or-later.
@@ -144,7 +136,7 @@ are installed separately on the user's device; Keylight does not redistribute th
 Keylight is an independent, unofficial project. It is not affiliated with, endorsed by
 or supported by ROLI Ltd or Luminary ROLI. ROLI, LUMI, Piano M, ROLI Learn and BLOCKS
 are trademarks of their respective owners and are used only to say which keyboards
-Keylight works with. Keylight contains no ROLI software, firmware, artwork, fonts,
+Keylight works with. Keylight contains no proprietary ROLI applications, firmware, artwork, fonts,
 sounds or lesson content.
 
 ## Sampled piano recordings — CC BY 3.0

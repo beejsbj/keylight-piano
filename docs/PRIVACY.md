@@ -2,14 +2,18 @@
 
 Updated 28 December 2026. Applies to Keylight for Android (package `org.keylight.piano`), and to the Keylight desktop apps where noted.
 
-Keylight helps you learn piano. It has **no accounts, no ads, no analytics and no tracking**. The desktop edition is open source.
+Keylight helps you learn piano. It has no accounts, advertising networks, personalized ads, analytics or tracking code. The optional keyboard offer is an affiliate link. The desktop edition is open source.
 
 ## What Keylight does not do
 
 - It does not ask you to create an account or sign in.
-- It does not contain advertising, analytics, crash-reporting or tracking code from anyone, and no third-party SDK that collects data.
-- It does not sell or share personal data, because it does not collect any.
+- It does not embed an advertising, analytics or crash-reporting SDK.
+- It does not sell your personal data.
 - It does not upload your songs, recordings, practice progress or settings anywhere.
+
+## Optional keyboard offer
+
+The keyboard picker and Settings show an affiliate link for PartyKeys. The link opens in the browser with a fixed referral code. Keylight adds no name, device ID or practice history. The store may attribute a purchase to the link and pay the developer a commission. The store’s privacy policy applies there.
 
 ## Data that stays on your device
 

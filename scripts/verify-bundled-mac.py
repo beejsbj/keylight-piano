@@ -35,6 +35,25 @@ def check_developer_id(binary):
         'certificate leaf[field.1.2.840.113635.100.6.1.13] exists', binary)
 
 
+def check_credits(resources):
+    # Public and private source trees use different desktop copyright lines.
+    # Keep every component attribution and the GPL notice in either package.
+    def attributions(path):
+        heading, copyright_line, body = path.read_text().split('\n\n', 2)
+        require(heading == '# Third-party notices' and 'GPL-3.0-or-later' in copyright_line,
+                'Expected the desktop licence notice')
+        return body
+
+    notice = 'THIRD_PARTY_NOTICES.md'
+    require(attributions(ROOT / notice) == attributions(resources / notice), 'Third-party notices differ')
+    for source in (ROOT / 'LICENSES').glob('*'):
+        if source.name.startswith('.') or not source.is_file():
+            continue
+        bundled = resources / 'LICENSES' / source.name
+        require(bundled.is_file() and not bundled.is_symlink() and checksum(source) == checksum(bundled),
+                'Missing or changed credit: ' + source.name)
+
+
 def inspect(app, signed):
     app = app.resolve(strict=True)
     contents = app / 'Contents'
@@ -81,12 +100,14 @@ def inspect(app, signed):
             'Unexpected cover weights')
     if signed:
         require(not (resources / 'blocksd').exists(), 'Unexpected diagnostic service')
+    check_credits(resources)
     # Match the code under test, including the UI loaded when the user chooses
     # either helper. Public and private manifests have different test scripts.
     for rel in ('main.js', 'renderer/index.html', 'renderer/app.js', 'renderer/preload.cjs',
                 'renderer/airwave-source.js', 'renderer/airwave-bridge.cjs', 'renderer/leap.js',
                 'renderer/airwave-walk.js', 'renderer/keyboard-link.cjs', 'renderer/keyboard-link-ui.js',
                 'renderer/bug-report.js', 'renderer/diagnostics.js', 'renderer/device-support.js',
+                'renderer/info-dialogs.js', 'renderer/blocks-leds.js', 'renderer/settings.css',
                 'renderer/external-links.cjs', 'renderer/host-policy.js', 'renderer/host-tools.js'):
         require(checksum(ROOT / rel) == checksum(package / rel), 'Different source for ' + rel)
     abi = json.loads(run(leap, '--abi'))

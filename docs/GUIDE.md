@@ -2,7 +2,7 @@
 
 This is the guide for playing Keylight. For the project front page see the [README](../README.md); for install, build, lighting, sound and file details see the [full reference](REFERENCE.md).
 
-Keylight for desktop is free and open source under GPL 3.0 or later. Releases through 1.0.0 were licensed under MIT. There is no account, no ads, no analytics and no tracking: your songs, recordings and progress stay on your device.
+Keylight for desktop is free and open source under GPL 3.0 or later. Releases through 1.0.0 were licensed under MIT. The app uses no account, analytics or tracking code. The optional keyboard offer is an affiliate link. Your songs, recordings and progress stay on your device.
 
 ## Contents
 

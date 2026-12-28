@@ -148,6 +148,16 @@ const html = read('index.html')
       }
     }
   })
+  check('the optional keyboard promotion is disclosed, including the referral code and commission', () => {
+    const policy = read('privacy.html')
+    assert.match(policy, /affiliate link contains a fixed referral code/i)
+    assert.match(policy, /commission/)
+    assert.match(read('iphone.html'), /keyboard offer is an affiliate link/i)
+    for (const name of ['index', 'guide', 'iphone', 'privacy']) {
+      assert.doesNotMatch(read(name + '.html'), /\bno ads\b|\bad-free\b/i)
+    }
+    assert.match(read('iphone.html'), /New beta signups are closed/)
+  })
   check('bug reports stay on the device until the user chooses email', () => {
     const report = read('report.js') + read('report-form.js')
     assert.equal(read('report.js'), fs.readFileSync(path.join(__dirname, '../renderer/bug-report.js'), 'utf8'))

@@ -1,8 +1,8 @@
 # Facts for the Keylight guide (source of truth; state nothing that is not here)
 
 ## Getting started
-- Keylight for desktop is free and open source under GPL 3.0 or later. Releases through 1.0.0 were licensed under MIT. No account, no ads, no analytics, no tracking. Songs, recordings and progress stay on your device.
-- Mac: Apple silicon, macOS 13 or newer. Windows 10/11 64-bit (beta). Keylight for Android is a separate paid app. Its project is not in this repository. iPhone and iPad: coming soon.
+- Keylight for desktop is free and open source under GPL 3.0 or later. Releases through 1.0.0 were licensed under MIT. No account, analytics or tracking code. The keyboard offer is an affiliate link. Songs, recordings and progress stay on your device.
+- Mac: Apple silicon, macOS 13 or newer. Windows 10/11 64-bit (beta). Android is under development. The mobile projects are separate. Keylight: Piano is coming to the App Store for iPhone and iPad. New beta signups are closed.
 - Keyboards: LUMI Keys and ROLI Piano M over USB (24 keys). A 49-key ROLI Piano works (beta). Two 24-key keyboards can be joined as one 48-key row, with two USB cables or snapped together with one cable (beta).
 - On a Mac the keys light in full colour and the keyboard's arrow and mode buttons work. On Windows the keys light from the notes; these are not available on Windows yet: brightness slider, the light show after a song, find-the-keys, battery level, arrow and mode buttons. On Windows close ROLI Connect or any music software using the keyboard first.
 - First start: a short setup checks sound, keys and lights. It can be run again from Settings.

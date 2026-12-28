@@ -29,8 +29,9 @@ export function mountInfoDialogs(o) {
   const shortcuts = $('shortcutsDialog'), about = $('aboutDialog')
   if (!shortcuts || !about) return { openShortcuts() {}, openAbout() {} }
   $('aboutVersion').textContent = /^\d/.test(o.version) ? 'v' + o.version : o.version
-  $('aboutMusic').textContent = `${o.songCount - o.mutopiaCount} easy songs are public domain. ${o.mutopiaCount} advanced piano pieces are public-domain compositions from the Mutopia Project, each typeset by a volunteer who chose its licence (shown under the song title while you play, and listed in LICENSES/mutopia-songs.md). The README has the full Music credits.`
-  if (o.licencesBundled) $('aboutMusic').textContent = $('aboutMusic').textContent.replace(/ \(shown under the song title while you play, and listed in LICENSES\/mutopia-songs\.md\)/, ' (shown under the song title while you play)').replace(/ The README has the full Music credits\./, ' The credits are in Licences and acknowledgements.')
+  const credits = o.licencesBundled ? 'See Licences and acknowledgements for credits.'
+    : 'See LICENSES/original-songs.md and LICENSES/mutopia-songs.md for credits.'
+  $('aboutMusic').textContent = `The ${o.songCount} pieces include Keylight Originals, arrangements of public-domain music and ${o.mutopiaCount} pieces from the Mutopia Project. Each Mutopia piece shows its licence under the title while you play. ${credits}`
   const openShortcuts = () => openDialog(shortcuts)
   const openAbout = () => openDialog(about)
   const swap = (from, to) => () => { from.close(); to.showModal(); const b = to.querySelector('.support-actions .primary'); if (b) b.focus({ preventScroll: true }) }
@@ -59,12 +60,15 @@ export function mountInfoDialogs(o) {
       ['Third-party notices', '../THIRD_PARTY_NOTICES.md'],
       ['Salamander Grand Piano recordings (CC BY 3.0)', '../LICENSES/piano-samples-CC-BY-3.0.txt'],
       ['Piano recordings: credits', '../LICENSES/piano-samples.md'],
+      ['Keylight Originals', '../LICENSES/original-songs.md'],
       ['Music from the Mutopia Project', '../LICENSES/mutopia-songs.md'],
       ['Keyboard light protocol', '../LICENSES/PartykeysProtocol-MIT.txt'],
       ['Keyboard rendering', '../LICENSES/blocksd-ISC.txt'],
+      ['Keyboard light commands', '../LICENSES/ROLI-Blocks-ISC.txt'],
       ['Keyboard connection', '../LICENSES/ROLILearn4All-MIT.txt'],
       ['Outfit font', 'fonts/OFL.txt'],
       ['Basic Pitch and Apache licence', 'models/basic-pitch/LICENSE'],
+      ['Piano transcription code', '../LICENSES/Music2MIDI-MIT.txt'],
       ['Sheet music', 'vendor/opensheetmusicdisplay.LICENSES.txt'],
       ['Bundled libraries', 'vendor/LICENSES.txt']
     ]

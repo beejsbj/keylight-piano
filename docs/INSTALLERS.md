@@ -54,41 +54,30 @@ the ZIP and app EXE using that builder's exported helpers, then compiles
 read or change a user's NSIS configuration. The intermediate EXE keeps its branded
 filename: plain `Setup.exe` triggers NSIS's insecure compatibility-shim warning.
 
-## The light daemon inside the Mac app
+## Keyboard lighting
 
-The Mac app carries the blocksd light daemon, so key lights need no Homebrew, uv or Terminal
-step. `scripts/build-blocksd.sh` builds it for the current Mac into
-`native/build/darwin-arm64/blocksd/` on Apple silicon or
-`native/build/darwin-x86_64/blocksd/` on Intel. It needs `uv`, Xcode's command line tools
-and a network connection for the first build. It uses
-blocksd's release tag v0.6.0 (`native/blocksd/VERSION`, with the tarball's SHA-256), the
-`button_id` patch from the README, CPython 3.13, python-rtmidi compiled from source (it has no 3.13
-wheel) and every Python dependency pinned with hashes in `native/blocksd/requirements.lock`,
-frozen with PyInstaller `--onedir` (about 29 MB). The build is idempotent and fails with a plain
-message when `uv`, the command line tools or the network are missing.
+The 1.4.0 distribution sends lighting commands directly over MIDI. No separate daemon or
+Terminal setup is needed. The Apple silicon package also carries Keylight Link for direct
+PartyKeys Bluetooth connections and `keylight-leap-helper` for experimental hand tracking.
+Drivers and tracking libraries come from the user's installed software.
 
-`scripts/package.sh` copies the folder that matches the Electron architecture to
-`Contents/Resources/blocksd` when it exists (the app
-still builds without it, with a note), ad-hoc signs each Mach-O file in it (libraries and
-extension modules first, the executable last) and then the app. It adds about 30 MB to the ZIP.
-Run `scripts/build-blocksd.sh` before `scripts/package-dmg.sh` to get a DMG with lights. The
-Windows installer never contains it (blocksd does not run on Windows).
+`renderer/blocks-leds.js` uses the 144-byte program emitted by
+[blocksd 0.8.0](https://github.com/hyperb1iss/blocksd/blob/v0.8.0/src/blocksd/littlefoot/keys.py).
+Its assembler uses the [LittleFoot opcodes](https://github.com/hyperb1iss/blocksd/blob/v0.8.0/src/blocksd/littlefoot/opcodes.py).
+The [heap encoder](https://github.com/hyperb1iss/blocksd/blob/v0.8.0/src/blocksd/protocol/data_change.py)
+identifies the remote heap and host packet headers it follows. Those files belong to
+[ROLI's separately licensed module](https://github.com/WeAreROLI/roli_blocks_basics/tree/212ba4e237638b9ae8c2a4f76dd2070110392031).
+Keep both `LICENSES/blocksd-ISC.txt` and `LICENSES/ROLI-Blocks-ISC.txt` in every distribution.
 
-At run time `renderer/blocksd-supervisor.cjs` starts it as a child of the app, loopback only, on
-a random free port passed to the page as `?daemonPort=`; it restarts it with backoff, stops it
-(by PID) when the app quits, and uses a blocksd already answering on 9010 instead. blocksd has no
-authentication: the random port and the loopback binding are the only protection. A Unix socket
-plus a bridge through the main process would be stronger (future work). Licences:
-`LICENSES/blocksd-ISC.txt`, `LICENSES/blocksd-dependencies.md` (regenerate with
-`scripts/blocksd-licenses.py`) and `THIRD_PARTY_NOTICES.md`, which also records the unresolved
-provenance note about blocksd's protocol code.
+### Optional diagnostics
 
-The installers workflow builds for Apple silicon. To build for Intel, run the Mac
-build steps on an Intel Mac with x64 Node.js. Still open: Developer ID signing and
-notarization (the daemon would need hardened-runtime signing
-with a timestamp, and probably the library-validation entitlement exception because PyInstaller
-loads its own libraries), and a universal2 build. On Windows, keys light with plain
-MIDI notes.
+A developer can build the older blocksd 0.6.0 service with `scripts/build-blocksd.sh` on macOS.
+The ordinary package script includes it when present. The distribution staging path excludes it.
+Its Python dependency list is in `native/blocksd/requirements.lock`. Regenerate the notices
+with `scripts/blocksd-licenses.py`. The service uses a local socket without authentication.
+Review the service separately before distributing any diagnostic build. Its documentation
+also cites proprietary installers as a protocol reference. The check of the direct MIDI
+renderer does not establish the provenance of the rest of the daemon.
 
 ## Outputs and installation behavior
 

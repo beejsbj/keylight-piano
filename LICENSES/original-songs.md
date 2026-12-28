@@ -5,8 +5,9 @@ Six short modern pieces, written for this project in December 2026 with the help
 recording, MIDI file or score was used as a source, and nothing was downloaded. No comparison with published music was run
 beyond that.
 
-Licence: GPL-3.0-or-later, like the other arrangements in `renderer/songs/` and the rest of Keylight, to the extent anyone holds
-rights in them.
+Keylight distributes these six pieces under GPL-3.0-or-later in the desktop edition, to the extent
+anyone holds rights in them. The mobile editions have their own licensing terms. The Mutopia
+editions have separate credits and licences in `mutopia-songs.md`.
 
 | Title | Style | File |
 |---|---|---|

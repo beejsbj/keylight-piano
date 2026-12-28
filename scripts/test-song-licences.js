@@ -50,6 +50,40 @@ const KNOWN = /^(Public Domain|CC BY 3\.0|CC BY 4\.0|CC BY 2\.5|CC BY-SA (1\.0|2
   const library = app.slice(app.indexOf('const LIBRARY = ['), app.indexOf('...MUTOPIA_SONGS'))
   assert.ok(/Six of the built-in songs, the Keylight Originals/.test(notices) && ORIGINALS.length === 6, 'the desktop notices name the originals')
   assert.match(record, /GPL-3\.0-or-later/); assert.match(record, /AI model/)
+  const licences = [
+    ['LICENSES/ROLI-Blocks-ISC.txt', '0f79ea06abbc09fc1cb2a60e7a095c5431e6388b8b878cdfcfbe796d3d0f6798'],
+    ['LICENSES/Music2MIDI-MIT.txt', '6acd24b76e04cdd3a961d34a4ab97d91702f0ee928e4179812fed5daf1a2c0df']
+  ]
+  const { createHash } = require('node:crypto')
+  for (const [file, hash] of licences) {
+    // Match the pinned upstream notices on either Windows or Unix checkouts.
+    assert.equal(createHash('sha256').update(read(file).replace(/\r\n/g, '\n')).digest('hex'), hash, file)
+    assert.ok(notices.includes(file), file + ' missing from third-party notices')
+  }
+  const { mountInfoDialogs } = await import(pathToFileURL(path.join(root, 'renderer/info-dialogs.js')).href)
+  const priorDocument = globalThis.document
+  try {
+    for (const licencesBundled of [true, false]) {
+      const nodes = { shortcutsDialog: {}, aboutDialog: {}, aboutMusic: {}, aboutVersion: {}, shortcutsAbout: {}, aboutShortcuts: {} }
+      globalThis.document = { getElementById: id => nodes[id], addEventListener() {} }
+      const songCount = fs.readdirSync(path.join(root, 'renderer/songs')).filter(f => f.endsWith('.xml')).length + MUTOPIA_SONGS.length
+      mountInfoDialogs({ version: 'test', songCount, mutopiaCount: MUTOPIA_SONGS.length, licencesBundled })
+      const music = nodes.aboutMusic.textContent
+      assert.ok(music.includes(songCount) && music.includes(MUTOPIA_SONGS.length))
+      assert.match(music, /Keylight Originals/)
+      assert.match(music, /Mutopia Project/)
+      assert.doesNotMatch(music, /easy songs are public domain/i)
+      if (licencesBundled) {
+        assert.match(music, /Licences and acknowledgements/)
+        assert.doesNotMatch(music, /README|LICENSES\//)
+      } else {
+        for (const name of ['original-songs', 'mutopia-songs']) assert.ok(music.includes('LICENSES/' + name + '.md'))
+      }
+    }
+  } finally {
+    if (priorDocument === undefined) delete globalThis.document
+    else globalThis.document = priorDocument
+  }
   for (const s of originalFiles()) {
     assert.equal(read('renderer/songs/' + s.file), s.xml, `${s.title}: run node tools/songs/originals.mjs`)
     assert.ok(record.includes(s.title) && record.includes('`' + s.file + '`'), `${s.title}: not in LICENSES/original-songs.md`)

@@ -119,7 +119,7 @@ Keylight is an unofficial community project. It is not affiliated with or endors
 
 ## Privacy
 
-- No account, no ads, no analytics, no tracking.
+- No account, analytics or tracking code. The optional keyboard offer is a disclosed affiliate link. The developer can earn a commission.
 - Songs, recordings, progress and settings stay on your device. Nothing is uploaded, and the app has no server of its own.
 - One optional feature on the desktop app goes online: with "Find cover art and lyrics online" switched on, a song's title, artist and length are sent to Apple's iTunes Search service for cover art and to LRCLIB for lyrics, only while you import.
 
