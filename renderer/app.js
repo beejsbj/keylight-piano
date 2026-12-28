@@ -2044,6 +2044,7 @@ function wireUI() {
   wireLibraryChrome()
   mountInfoDialogs({
     version: displayVersion,
+    restoreFocus: () => restoreScreenFocus({ screen }, false, true),
     songCount: LIBRARY.length, mutopiaCount: MUTOPIA_SONGS.length,
     canOpen: () => $('results').classList.contains('hidden') && !setup.open && !viewMenuOpen(),
     openPrivacy: IS_NATIVE_HOST ? () => openExternalAsync('https://keylightpiano.app/privacy') : null,

@@ -9,6 +9,7 @@
 #   scripts/package.sh             build, zip, install, update the Desktop shortcuts
 #   scripts/package.sh --zip-only  build and zip only
 #   scripts/package.sh --airwave   separate Airwave tester app and profile, zip only
+#   KEYLIGHT_INCLUDE_BLOCKSD=1 scripts/package.sh --zip-only   isolated light service diagnostic
 #   scripts/package.sh --stage-for-signing /absolute/path/Keylight.app
 #       assemble only, without an ad hoc signature, ZIP, test run or installation
 # ELECTRON_APP=/path/to/Electron.app picks the Electron bundle to build from.
@@ -40,6 +41,24 @@ if (( AIRWAVE_TEST )); then
   NAME='Keylight Airwave Test'
   BUNDLE_ID=app.keylight.desktop.airwave
 fi
+# A cached diagnostic build must never change an ordinary release.
+HAVE_BLOCKSD=0
+case ${KEYLIGHT_INCLUDE_BLOCKSD:-0} in
+  0) ;;
+  1)
+    [[ $# == 1 && ${1:-} == --zip-only && -z ${KEYLIGHT_APP_NAME:-} && -z ${KEYLIGHT_BUNDLE_ID:-} ]] || {
+      echo "error: the diagnostic light service requires --zip-only and its own identity" >&2; exit 2
+    }
+    NAME='Keylight Lights Diagnostic'
+    BUNDLE_ID=app.keylight.desktop.lightsdiagnostic
+    ARCH=$(uname -m)
+    BLOCKSD_DIR="$ROOT/native/build/darwin-$ARCH/blocksd"
+    [[ -x "$BLOCKSD_DIR/blocksd" ]] && lipo -verify_arch "$ARCH" "$BLOCKSD_DIR/blocksd" || {
+      echo "error: build the $ARCH diagnostic service with scripts/build-blocksd.sh first" >&2; exit 1
+    }
+    HAVE_BLOCKSD=1 ;;
+  *) echo "error: KEYLIGHT_INCLUDE_BLOCKSD must be 0 or 1" >&2; exit 2 ;;
+esac
 APPS="$HOME/Applications"
 APP="$APPS/$NAME.app"
 VERSION=$(plutil -extract version raw -o - "$ROOT/package.json")
@@ -89,14 +108,15 @@ fi
 if (( AIRWAVE_TEST )); then
   node "$ROOT/scripts/airwave-package.cjs" "$RES/app/package.json"
 fi
-# Optional diagnostic service (scripts/build-blocksd.sh). Direct lights are the default.
-BLOCKSD_DIR="$ROOT/native/build/darwin-arm64/blocksd"
-HAVE_BLOCKSD=0
-if [[ -z $SIGNING_STAGE && -x $BLOCKSD_DIR/blocksd ]]; then
+if (( HAVE_BLOCKSD )); then
+  [[ $(lipo -archs "$NEW/Contents/MacOS/$EXE") == "$ARCH" ]] || {
+    echo "error: use a matching $ARCH Electron build for the diagnostic" >&2; exit 1
+  }
+  node "$ROOT/scripts/blocksd-package.cjs" "$RES/app/package.json"
   ditto "$BLOCKSD_DIR" "$RES/blocksd"
   rm -f "$RES/blocksd/.build-stamp"
-  HAVE_BLOCKSD=1
 else
+  [[ ! -e "$RES/blocksd" && ! -L "$RES/blocksd" ]] || { echo "error: unexpected bundled light service" >&2; exit 1; }
   echo "note: using direct MIDI lighting without the optional blocksd diagnostic service" >&2
 fi
 # Piano cover models (tools/music2midi/fetch-and-build-onnx.sh): checked against their manifest, then copied. Without them the
@@ -187,6 +207,10 @@ INSTALL=$(awk '/^## Install$/ { on = 1; next } on && /^## / { exit } on' "$ROOT/
 [[ -n $INSTALL ]] || INSTALL=$(<"$ROOT/docs/REFERENCE.md")
 if (( AIRWAVE_TEST )); then
   cp "$ROOT/docs/AIRWAVE-TESTER-STEPS.md" "$PKG/README.txt"
+elif (( HAVE_BLOCKSD )); then
+  print -r -- "$NAME $VERSION. For local diagnostics only. This copy has its own profile.
+Direct MIDI lighting is the default. To test the optional service, quit other copies
+of Keylight and start this copy with KEYLIGHT_BLOCKSD=1. See docs/INSTALLERS.md." > "$PKG/README.txt"
 else
   print -r -- "$NAME $VERSION"$'\n\n'"${INSTALL//"<version>"/$VERSION}" > "$PKG/README.txt"
 fi

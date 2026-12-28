@@ -3,6 +3,9 @@
 set -euo pipefail
 ROOT=${0:A:h:h}
 [[ $# == 0 ]] || { print -u2 'usage: zsh scripts/package-dmg.sh'; exit 2; }
+[[ ${KEYLIGHT_INCLUDE_BLOCKSD:-0} == 0 && -z ${KEYLIGHT_APP_NAME:-} && -z ${KEYLIGHT_BUNDLE_ID:-} ]] || {
+  echo "error: the installer requires the standard app without diagnostics" >&2; exit 2
+}
 VERSION=$(plutil -extract version raw -o - "$ROOT/package.json")
 [[ $VERSION =~ '^[0-9]+\.[0-9]+\.[0-9]+$' ]] || { print -u2 'Expected a numeric release version'; exit 2; }
 command -v hdiutil >/dev/null
@@ -22,10 +25,6 @@ case $(lipo -archs "$APP/Contents/MacOS/Keylight") in
   *) MAC='a compatible Mac' ;;
 esac
 MIN_MACOS=$(plutil -extract LSMinimumSystemVersion raw -o - "$APP/Contents/Info.plist")
-LIGHTS='For Piano M and LUMI key lights, follow the manual blocksd setup in the reference.'
-if [[ -x "$APP/Contents/Resources/blocksd/blocksd" ]]; then
-  LIGHTS='Keylight starts the bundled light service (blocksd) for Piano M and LUMI key lights.'
-fi
 cat > "$STAGE/image/INSTALL AND SUPPORT.txt" <<TXT
 KEYLIGHT $VERSION FOR MAC
 
@@ -44,13 +43,13 @@ guidance; this image does not remove quarantine or bypass security warnings:
 https://support.apple.com/102445
 
 Requires $MAC with macOS $MIN_MACOS or newer.
-$LIGHTS
+Keylight sends light commands directly to supported keyboards over MIDI.
 Setup and keyboard details: https://github.com/scizerss/keylight-piano#install
 
 Updates keep progress in ~/Library/Application Support/lumi-app/.
 Removing the app does not remove progress or your recorded takes.
 Help / report a problem: https://github.com/scizerss/keylight-piano/issues
-Attach app.log from that Application Support folder when reporting a problem.
+Report a problem in Settings > Help or at https://keylightpiano.app/report.
 Keylight is licensed under GPL 3.0 or later. The license and third-party
 notices are in Keylight.app/Contents/Resources/.
 Copyright (C) 2026 scizerss.

@@ -14,8 +14,7 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run test:audio
-      - run: brew install nsis sevenzip uv
-      - run: scripts/build-blocksd.sh
+      - run: brew install nsis sevenzip
       - run: npm run package:dmg
       - run: npm run package:installer
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

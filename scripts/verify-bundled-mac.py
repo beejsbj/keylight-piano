@@ -36,16 +36,12 @@ def check_developer_id(binary):
 
 
 def check_credits(resources):
-    # Public and private source trees use different desktop copyright lines.
-    # Keep every component attribution and the GPL notice in either package.
-    def attributions(path):
-        heading, copyright_line, body = path.read_text().split('\n\n', 2)
-        require(heading == '# Third-party notices' and 'GPL-3.0-or-later' in copyright_line,
-                'Expected the desktop licence notice')
-        return body
-
-    notice = 'THIRD_PARTY_NOTICES.md'
-    require(attributions(ROOT / notice) == attributions(resources / notice), 'Third-party notices differ')
+    notice = resources / 'THIRD_PARTY_NOTICES.md'
+    require(notice.is_file() and not notice.is_symlink() and checksum(ROOT / notice.name) == checksum(notice),
+            'Third-party notices differ')
+    heading, copyright_line, _ = notice.read_text().split('\n\n', 2)
+    require(heading == '# Third-party notices' and 'Copyright (C) 2026 scizerss' in copyright_line
+            and 'GPL-3.0-or-later' in copyright_line, 'Expected the desktop licence notice')
     for source in (ROOT / 'LICENSES').glob('*'):
         if source.name.startswith('.') or not source.is_file():
             continue
@@ -74,6 +70,9 @@ def inspect(app, signed):
                 and info.get('CFBundleShortVersionString') == version and info.get('CFBundleVersion') == version,
                 'Unexpected app identity ' + executable)
         require(bool(info.get('NSBluetoothAlwaysUsageDescription', '').strip()), 'Missing Bluetooth purpose')
+        if location == app:
+            require(info.get('NSHumanReadableCopyright') == 'Copyright (C) 2026 scizerss',
+                    'Unexpected desktop copyright')
         if location == link:
             require(info.get('LSUIElement') is True, 'Keyboard Link must stay in the background')
         binary = location / 'Contents/MacOS' / executable
@@ -98,8 +97,8 @@ def inspect(app, signed):
     require(not any(p.name == 'music2midi-models' or p.suffix.lower() in {'.onnx', '.ckpt', '.mlmodelc', '.mlpackage'}
                     for p in contents.rglob('*')),
             'Unexpected cover weights')
-    if signed:
-        require(not (resources / 'blocksd').exists(), 'Unexpected diagnostic service')
+    service = resources / 'blocksd'
+    require(not service.exists() and not service.is_symlink(), 'Unexpected diagnostic service')
     check_credits(resources)
     # Match the code under test, including the UI loaded when the user chooses
     # either helper. Public and private manifests have different test scripts.

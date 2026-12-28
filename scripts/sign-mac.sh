@@ -18,6 +18,7 @@ ASC_KEY=${ASC_KEY_PATH:?Set ASC_KEY_PATH to the App Store Connect API key file}
 KC=$DIR/keylight-signing.keychain-db
 ENT=$ROOT/scripts/mac-entitlements.plist
 fail() { echo "error: $*" >&2; exit 1; }
+[[ ! -e "$APP/Contents/Resources/blocksd" && ! -L "$APP/Contents/Resources/blocksd" ]] || fail "Do not sign diagnostic builds for distribution"
 [[ -d $APP && -f $DIR/devid.key && -f $DIR/devid.cer && -f $ASC_KEY && -f $ENT ]] || fail "missing app, devid.key/devid.cer in $DIR, the API key or $ENT"
 
 # One-time private keychain (random password kept beside it, 0600). create-keychain adds it to the user search list,

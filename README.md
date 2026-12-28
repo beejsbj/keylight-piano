@@ -40,7 +40,7 @@ Desktop downloads are on the [latest release page](https://github.com/scizerss/k
 
 Windows is in beta and has had limited hardware testing. Please include your Windows version and keyboard model if you [report a problem](https://keylightpiano.app/report).
 
-Keylight for Android is a separate paid app. Its project is not in this repository.
+The Android version is in closed testing. There is no public Play Store release yet.
 
 ## What it does
 
@@ -93,7 +93,7 @@ The course has 12 levels and 94 short lessons, from finding middle C, and each l
 
 ### Two keyboards as one **Beta**
 
-Two 24-key keyboards can be joined as one 48-key row, with two USB cables or snapped together with one cable. On a Mac with the light service each keyboard gets its own frame, so the light styles work across both.
+Two 24-key keyboards can be joined as one 48-key row, with two USB cables or snapped together with one cable. On compatible models, Keylight can send different colours to the two keyboards directly over MIDI.
 
 <p align="center">
   <img src="docs/media/two-keyboards.jpg" width="760" alt="The player with a four-octave keyboard made of two joined keyboards">
@@ -113,7 +113,7 @@ Two 24-key keyboards can be joined as one 48-key row, with two USB cables or sna
 - **Any MIDI keyboard:** other USB MIDI keyboards, a PartyKeys among them, play along with the falling notes on screen. No keyboard at all? Play on the on-screen keys.
 - **MIDI key lights (experimental, new in 1.2.1):** for other light-up keyboards and DIY LED strips (such as Casio LK / Yamaha EZ / The ONE / Piano-LED-Visualizer / SynthesiaKontrol), pick a protocol in **Settings › Keyboard lights › MIDI key lights** (plus an optional **Light output port**), or run **Probe key lights** inside **Settings › Support my device** to test all five protocols safely and share a device report. These protocols are built from documented MIDI specs and community reports and are looking for hardware testers.
 - **Mac:** the keys light in full colour and the keyboard's arrow and mode buttons work. macOS 13 or newer on Apple silicon.
-- **Windows (beta):** the keys light from the notes. Close ROLI Connect or any music software using the keyboard first. These are not available on Windows yet: brightness slider, the light show after a song, find-the-keys, battery level, arrow and mode buttons.
+- **Windows (beta):** compatible 24-key models can use direct MIDI colours. Close other music software using the keyboard before connecting it. If colours are unavailable, Keylight can fall back to note messages.
 
 Keylight is an unofficial community project. It is not affiliated with or endorsed by ROLI.
 

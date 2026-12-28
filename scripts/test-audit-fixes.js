@@ -306,6 +306,63 @@ test('Airwave packaging leaves the original product and user profile alone', () 
   assert.match(read('scripts/package.sh'), /--airwave\) ZIP_ONLY=1; AIRWAVE_TEST=1/)
 })
 
+test('the diagnostic package has a dedicated profile and the normal installers use direct lighting', () => {
+  const { diagnosticManifest } = require('./blocksd-package.cjs')
+  const { airwaveManifest } = require('./airwave-package.cjs')
+  const source = Object.freeze({ productName: 'Keylight', name: 'lumi-app', version: '1.4.0' })
+  const build = diagnosticManifest(source), airwave = airwaveManifest(source)
+  assert.equal(build.keylightBuild.diagnostic, true)
+  assert.equal(build.keylightBuild.airwave, undefined)
+  assert.equal(source.keylightBuild, undefined)
+  assert.equal(build.productName, 'Keylight Lights Diagnostic')
+  assert.notEqual(build.keylightBuild.profile, airwave.keylightBuild.profile)
+  assert.notEqual(build.keylightBuild.profile, 'lumi-app')
+  assert.notEqual(build.keylightBuild.port, 47821)
+  assert.notEqual(build.keylightBuild.port, airwave.keylightBuild.port)
+  assert.match(read('main.js'), /BUILD\?\.diagnostic \? \{ attempt: false/)
+  const dmg = read('scripts/package-dmg.sh')
+  assert.match(dmg, /KEYLIGHT_INCLUDE_BLOCKSD:-0/)
+  assert.match(dmg, /directly to supported keyboards over MIDI/)
+  assert.doesNotMatch(dmg, /manual blocksd setup|starts the bundled light service/)
+  assert.match(read('scripts/sign-mac.sh'), /! -L "\$APP\/Contents\/Resources\/blocksd"/)
+  assert.doesNotMatch(read('.github/workflows/installers.yml'), /build-blocksd/)
+  const heading = read('LICENSES/blocksd-dependencies.md').split('It contains CPython')[0]
+  assert.match(heading, /do not bundle this service/)
+  assert.ok(read('scripts/blocksd-licenses.py').includes(heading))
+})
+
+test('a local light daemon cannot leak into ZIPs, distribution signing, or Airwave', { skip: process.platform === 'win32' }, () => {
+  const fs = require('node:fs')
+  const { spawnSync } = require('node:child_process')
+  const root = fs.mkdtempSync(join(require('node:os').tmpdir(), 'lighting package-'))
+  const dir = join(root, 'native/build/darwin-arm64/blocksd')
+  const script = cut(read('scripts/package.sh'), 'HAVE_BLOCKSD=0', 'APPS=')
+  const run = (flag, ...args) => spawnSync('bash', ['-c', [
+    'set -euo pipefail', 'ROOT=$PWD', 'NAME=Keylight', 'uname() { echo arm64; }',
+    'lipo() { test "$1" = -verify_arch && test "$2" = arm64 && test "$(cat "$3")" = arm64; }',
+    script, 'echo "$HAVE_BLOCKSD/$NAME"'
+  ].join('\n'), 'package.sh', ...args], { cwd: root, encoding: 'utf8',
+    env: { PATH: process.env.PATH, KEYLIGHT_INCLUDE_BLOCKSD: flag } })
+  try {
+    fs.mkdirSync(dir, { recursive: true })
+    const daemon = join(dir, 'blocksd')
+    assert.equal(run('1', '--zip-only').status, 1)
+    fs.writeFileSync(daemon, 'x86_64', { mode: 0o755 })
+    assert.equal(run('1', '--zip-only').status, 1)
+    fs.writeFileSync(daemon, 'arm64')
+    for (const args of [[], ['--airwave'], ['--stage-for-signing', '/tmp/Keylight.app']]) {
+      assert.equal(run('1', ...args).status, 2)
+      assert.equal(run('', ...args).stdout.trim(), '0/Keylight')
+    }
+    assert.equal(run('yes', '--zip-only').status, 2)
+    assert.equal(run('0', '--zip-only').stdout.trim(), '0/Keylight')
+    assert.equal(run('1', '--zip-only').stdout.trim(), '1/Keylight Lights Diagnostic')
+    const copy = cut(read('scripts/package.sh'), 'if (( HAVE_BLOCKSD )); then', '# Piano cover models')
+    assert.match(copy, /blocksd-package\.cjs/)
+    assert.match(copy, /ditto "\$BLOCKSD_DIR" "\$RES\/blocksd"/)
+  } finally { fs.rmSync(root, { recursive: true, force: true }) }
+})
+
 test('the previous tester ZIP survives failed creation, verification and helper checks', { skip: process.platform === 'win32' }, () => {
   // Exercise the real packaging sequence with local substitutes for Apple tools.
   const fs = require('node:fs')

@@ -72,7 +72,12 @@ Keep both `LICENSES/blocksd-ISC.txt` and `LICENSES/ROLI-Blocks-ISC.txt` in every
 ### Optional diagnostics
 
 A developer can build the older blocksd 0.6.0 service with `scripts/build-blocksd.sh` on macOS.
-The ordinary package script includes it when present. The distribution staging path excludes it.
+Ordinary builds, disk images and distribution signing exclude it, even when a
+previous build is still on disk. For a local diagnostic ZIP only, run
+`KEYLIGHT_INCLUDE_BLOCKSD=1 scripts/package.sh --zip-only` after building the service.
+This ZIP has its own app name, profile, port and bundle identifier. Quit any other
+copy of Keylight and use `KEYLIGHT_BLOCKSD=1` when launching the diagnostic app to
+enable supervision. The diagnostic profile skips legacy profile migration.
 Its Python dependency list is in `native/blocksd/requirements.lock`. Regenerate the notices
 with `scripts/blocksd-licenses.py`. The service uses a local socket without authentication.
 Review the service separately before distributing any diagnostic build. Its documentation

@@ -751,7 +751,8 @@ async function openWindow() {
   const maintenance = createMaintenance({ BrowserWindow, ipcMain, session: session.defaultSession, root: ROOT, profileDir, appOrigin: appScheme.APP_ORIGIN, log })
   let markerText = ''
   try { markerText = fs.readFileSync(path.join(profileDir, MARKER_FILE), 'utf8') } catch (_e) {}
-  const move = BUILD?.airwave ? { attempt: false, reason: 'isolated Airwave test profile' }
+  const move = BUILD?.diagnostic ? { attempt: false, reason: 'isolated lighting diagnostic profile' }
+    : BUILD?.airwave ? { attempt: false, reason: 'isolated Airwave test profile' }
     : migrationPlan({ env: process.env, buildPort: BUILD?.port, markerText })
   if (move.attempt) await maintenance.migrate(move).catch((e) => log('[migrate] failed: ' + ((e && e.message) || e)))
   else if (move.reason !== 'already moved') log('[migrate] not moving saved data: ' + move.reason)

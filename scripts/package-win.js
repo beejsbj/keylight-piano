@@ -33,8 +33,7 @@ const { stageModels } = require('./cover-models.js')
 const ROOT = path.join(__dirname, '..')
 const NAME = 'Keylight'
 const COMPANY = 'scizerss'
-// LICENSE holds the unmodified GPL text, whose first "Copyright" line is the Free Software Foundation's:
-// the credit stamped on the executable is this line, never read from that file.
+// A stock GPL file credits its publisher. Use the app author's credit in the Windows metadata.
 const COPYRIGHT = 'Copyright (C) 2026 scizerss'
 const deflateRaw = promisify(zlib.deflateRaw)
 

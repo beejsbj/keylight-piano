@@ -1,17 +1,32 @@
 // The keyboard-shortcuts and About dialogs. Both are styled <dialog>s in index.html: showModal() makes the
 // app behind them inert, focus lands on the Close button and goes back to where it was when they close.
-// No network calls: everything shown here is static text or the version the app was started with.
+// The licence files are local app resources. Opening the sheet does not contact a server.
 
 const $ = (id) => document.getElementById(id)
 
-function openDialog(dlg) {
-  if (!dlg || dlg.open) return false
-  const back = document.activeElement
-  dlg.addEventListener('close', () => { if (back && back.isConnected && back !== document.body) back.focus() }, { once: true })
-  dlg.showModal()
-  const first = dlg.querySelector('.support-actions .primary')
-  if (first) first.focus({ preventScroll: true })
-  return true
+// The same promise can serve two quick opens. Keep successes and let a later
+// visit retry a missing file, even when the host never finished its response.
+function licenceReader() {
+  const files = new Map()
+  return function read(path) {
+    if (files.has(path)) return files.get(path)
+    const controller = new AbortController()
+    let timer
+    const timeout = new Promise(resolve => {
+      timer = setTimeout(() => { resolve(null); controller.abort() }, 4000)
+    })
+    const request = async () => {
+      const response = await fetch(new URL(path, location.href), { signal: controller.signal })
+      if (response.ok) return (await response.text()).trim()
+    }
+    const result = Promise.race([request(), timeout]).catch(() => null).then(text => {
+      clearTimeout(timer)
+      if (!text) files.delete(path)
+      return text
+    })
+    files.set(path, result)
+    return result
+  }
 }
 
 /** True when typing in this element should not trigger a shortcut. */
@@ -32,11 +47,48 @@ export function mountInfoDialogs(o) {
   const credits = o.licencesBundled ? 'See Licences and acknowledgements for credits.'
     : 'See LICENSES/original-songs.md and LICENSES/mutopia-songs.md for credits.'
   $('aboutMusic').textContent = `The ${o.songCount} pieces include Keylight Originals, arrangements of public-domain music and ${o.mutopiaCount} pieces from the Mutopia Project. Each Mutopia piece shows its licence under the title while you play. ${credits}`
-  const openShortcuts = () => openDialog(shortcuts)
-  const openAbout = () => openDialog(about)
-  const swap = (from, to) => () => { from.close(); to.showModal(); const b = to.querySelector('.support-actions .primary'); if (b) b.focus({ preventScroll: true }) }
-  $('shortcutsAbout').onclick = swap(shortcuts, about)
-  $('aboutShortcuts').onclick = swap(about, shortcuts)
+  const licences = $('aboutLicences'), notices = $('noticesDialog')
+  // Each swap closes one modal before opening another. The close event can
+  // arrive after the next sheet has opened, or after a quick round trip.
+  let active, caller
+  function present(dialog, focus) {
+    active = dialog
+    dialog.showModal()
+    // Keep the first control in view. Returning to Licences may need to
+    // scroll the panel on a short screen.
+    const button = focus || dialog.querySelector('.diagnostics-heading button')
+    button?.focus()
+  }
+  function start(dialog, trigger) {
+    if (document.querySelector('dialog[open]')) return false
+    caller = trigger || document.activeElement
+    present(dialog)
+    return true
+  }
+  function swap(from, to) {
+    if (!from.open || active !== from) return
+    from.close()
+    present(to)
+  }
+  function closed(dialog) {
+    if (dialog.open || active !== dialog) return
+    const target = caller
+    active = null
+    caller = null
+    if (document.querySelector('dialog[open]')) return
+    if (dialog === notices) {
+      caller = target
+      present(about, licences)
+      return
+    }
+    if (target && target !== document.body && target.isConnected && !target.disabled && target.getClientRects().length) {
+      target.focus({ preventScroll: true })
+    } else o.restoreFocus?.()
+  }
+  const openShortcuts = e => start(shortcuts, e?.currentTarget)
+  const openAbout = e => start(about, e?.currentTarget)
+  $('shortcutsAbout').onclick = () => swap(shortcuts, about)
+  $('aboutShortcuts').onclick = () => swap(about, shortcuts)
   const privacy = $('aboutPrivacy'), error = $('aboutPrivacyError')
   if (privacy && error && o.openPrivacy) {
     let request = 0
@@ -54,8 +106,7 @@ export function mountInfoDialogs(o) {
   }
   // Licences and acknowledgements, in the app: the notices files travel inside the mobile apps (web/THIRD_PARTY_NOTICES.md,
   // LICENSES/), one level above the page. Where they are not bundled (the desktop app has them in its folder, not on the page) the row stays hidden.
-  const licences = $('aboutLicences'), notices = $('noticesDialog')
-  if (licences && notices) {
+  if (o.licencesBundled && licences && notices) {
     const FILES = [
       ['Third-party notices', '../THIRD_PARTY_NOTICES.md'],
       ['Salamander Grand Piano recordings (CC BY 3.0)', '../LICENSES/piano-samples-CC-BY-3.0.txt'],
@@ -72,23 +123,38 @@ export function mountInfoDialogs(o) {
       ['Sheet music', 'vendor/opensheetmusicdisplay.LICENSES.txt'],
       ['Bundled libraries', 'vendor/LICENSES.txt']
     ]
-    let loaded = null
-    const load = () => loaded || (loaded = Promise.all(FILES.map(([title, path]) => fetch(new URL(path, location.href)).then((r) => (r.ok ? r.text() : null)).catch(() => null).then((text) => [title, text]))).then((all) => all.filter(([, t]) => t)))
-    const show = async () => {
-      const body = $('noticesBody')
-      const parts = await load()
-      body.replaceChildren(...parts.flatMap(([title, text]) => {
-        const h = document.createElement('h3'); h.textContent = title
-        const pre = document.createElement('pre'); pre.textContent = text.trim()
-        return [h, pre]
-      }))
-      if (!parts.length) { const p = document.createElement('p'); p.textContent = 'The licence texts could not be loaded.'; body.replaceChildren(p) }
+    const read = licenceReader()
+    const body = $('noticesBody')
+    let visit = 0, complete = false
+    licences.classList.remove('hidden')
+    licences.onclick = async () => {
+      if (!about.open || active !== about) return
+      const token = ++visit
+      swap(about, notices)
+      body.scrollTop = 0
+      if (complete) return
+      const status = document.createElement('p')
+      status.setAttribute('role', 'status')
+      status.textContent = 'Loading licence texts…'
+      body.replaceChildren(status)
+      const texts = await Promise.all(FILES.map(([, path]) => read(path)))
+      if (visit !== token || !notices.open || active !== notices) return
+      complete = texts.every(Boolean)
+      if (complete) status.remove()
+      else {
+        const missing = FILES.filter((_, i) => !texts[i]).map(([title]) => title)
+        status.textContent = 'Close and reopen Licences to retry. Could not load ' + missing.join(', ') + '.'
+      }
+      texts.forEach((text, i) => {
+        if (!text) return
+        const h = document.createElement('h3'); h.textContent = FILES[i][0]
+        const pre = document.createElement('pre'); pre.textContent = text
+        body.append(h, pre)
+      })
     }
-    if (o.licencesBundled) {
-      licences.classList.remove('hidden')
-      licences.onclick = () => { about.close(); notices.showModal(); show(); const b = notices.querySelector('.support-actions .primary'); if (b) b.focus({ preventScroll: true }) }
-      notices.addEventListener('close', () => { if (!about.open) about.showModal() })
-    }
+  }
+  for (const dialog of [about, shortcuts, notices]) {
+    dialog?.addEventListener?.('close', () => closed(dialog))
   }
   const link = (id, fn) => { const b = $(id); if (b) b.onclick = fn }
   link('openShortcuts', openShortcuts)

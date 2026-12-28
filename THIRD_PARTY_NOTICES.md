@@ -1,6 +1,6 @@
 # Third-party notices
 
-Keylight for desktop is Copyright (C) 2026 scizerss, licensed under GPL-3.0-or-later (see `LICENSE`, the standard licence text). It bundles or adapts the following.
+Keylight for desktop is Copyright (C) 2026 scizerss, licensed under GPL-3.0-or-later (see `LICENSE`). It bundles or adapts the following.
 
 ## ROLILearn4All — MIT
 The SysEx config-packet encoder in `renderer/lights.js` (7-bit packing and checksum) is
@@ -99,7 +99,7 @@ diagnostic builds that add the service to `Contents/Resources/blocksd`. The buil
 `scripts/build-blocksd.sh` adds `button_id` to button events. The service runs as a child
 process. Its ISC notice is in `LICENSES/blocksd-ISC.txt`.
 
-It also contains CPython 3.13 (Python Software Foundation licence), PyInstaller's bootloader
+The optional daemon includes CPython 3.13 (Python Software Foundation licence), PyInstaller's bootloader
 (GPL-2.0-or-later with a distribution exception), python-rtmidi with RtMidi (MIT), pydantic,
 pydantic-core, typer, rich and their dependencies. See `LICENSES/blocksd-dependencies.md`
 for the versions and licence texts.
@@ -113,7 +113,8 @@ is not bundled.
 
 ## Songs and artwork
 Six of the built-in songs, the Keylight Originals (`renderer/songs/original-*.xml`), are new pieces
-written for this project with the help of an AI model and are distributed under GPL-3.0-or-later.
+written for this project with the help of an AI model. To the extent anyone holds rights in them, they
+are distributed under GPL-3.0-or-later.
 The other MusicXML arrangements in `renderer/songs/` use public-domain music. They
 were written for this project and are distributed under GPL-3.0-or-later. The cover art in
 `renderer/covers/` and the app icon were made with AI image tools for this project and,

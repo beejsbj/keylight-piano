@@ -6,18 +6,17 @@
 
 **Mac** · **Windows (beta)** · [Published downloads](https://github.com/scizerss/keylight-piano/releases/latest)
 
-This branch prepares **0.3.0**. These changes and the new installer formats have not yet
-been published; the public release may contain fewer features. The core app stays free,
-with optional one-time or monthly support through Ko-fi and no payment or account requirement.
+Keylight for desktop is free to use and works without an account. For current
+desktop downloads, use the Releases page above. The [iPhone and iPad guide](https://keylightpiano.app/iphone)
+covers mobile access and moving from TestFlight.
 
 An open-source piano-learning app for the light-up keyboards ROLI made (the 24-key Piano M
 and LUMI Keys, and in beta [the 49-key ROLI Piano](#the-49-key-roli-piano-beta)), for people
 whose keyboard lost its app when ROLI Learn was discontinued.
 Falling notes in 3D over a keyboard that looks like yours, the real keys lighting up
 the next note, lessons, songs, games and a Playground, all running on your Mac or
-Windows PC with no account. On a Mac the lighting goes through the open-source
-[blocksd](https://github.com/hyperb1iss/blocksd) daemon; on Windows the keys light up
-over plain MIDI (see [Install on Windows](#install-on-windows)).
+Windows PC with no account. Keylight controls the lights over MIDI. On supported
+24-key keyboards it can set a different colour on each key.
 
 ![The player: falling notes over the keyboard, finger numbers for both hands](images/player.png)
 
@@ -62,8 +61,8 @@ Full videos with sound: [app tour (65 s)](https://github.com/scizerss/keylight-p
   instruments, and explicit MIDI output to an external instrument
 - Correct imported notes, hands, timing and finger suggestions, or save a built-in song
   as your own copy; back up your imported library, recordings, settings and progress
-- Airwave **expression MIDI input**, separate from the piano input. It needs host software
-  producing the gestures; driving Airwave's infrared cameras directly is not implemented
+- Airwave expression MIDI from compatible software, plus experimental
+  fingertip tracking with ROLI Airwave Control on Apple silicon Macs
 
 | Add a song | Lyrics while you play |
 |---|---|
@@ -87,66 +86,51 @@ Full videos with sound: [app tour (65 s)](https://github.com/scizerss/keylight-p
 
 ## Requirements
 
-- A Mac on macOS 13 or newer, or a 64-bit PC with Windows 10 or 11. Intel Macs need a
-  [local build](#build-from-source).
+- A Mac with Apple Silicon (M1 or later) on macOS 13 or newer, or a 64-bit PC with
+  Windows 10 or 11
 - A ROLI Piano M or LUMI Keys over USB, or in beta the [49-key ROLI Piano](#the-49-key-roli-piano-beta)
-- Only when building from source or if the app's own light service fails: on a Mac, [blocksd](https://github.com/hyperb1iss/blocksd) for the key lights (step 4
-  below). Windows needs nothing else: the keys light from plain MIDI notes
-  there (see [Install on Windows](#install-on-windows))
+- Key lights work without a separate service. For setup on a PC, see
+  [Install on Windows](#install-on-windows).
 - To build from source: git and Node.js 22.12 or newer. Optional for the video tools
   in `scripts/`: ffmpeg, and Python 3 with numpy (and scipy for `measure-take-sync.py`)
 
 ## Install
 
-The release DMG is signed and notarized, and requires Apple silicon and macOS 13 or later.
-On an Intel Mac, [build the app locally](#build-from-source) and unzip the resulting archive
-from `dist/`. For Windows, see [Install on Windows](#install-on-windows).
+On Apple silicon with macOS 13 or later, use the signed and notarized disk image
+on the [Releases page](https://github.com/scizerss/keylight-piano/releases).
+For a PC, see [Install on Windows](#install-on-windows).
 
-1. Download the Mac DMG from the [Releases page](https://github.com/scizerss/keylight-piano/releases).
-2. Open the DMG, drag Keylight to Applications and eject the disk image.
-3. Plug in your keyboard, switch it on and open Keylight. The release app starts the bundled
-   [blocksd](https://github.com/hyperb1iss/blocksd) service for ROLI Piano M and LUMI key lights.
-   If you built from source or the bundled service could not start, see
-   [Advanced: installing blocksd by hand](#advanced-installing-blocksd-by-hand).
+1. Quit Keylight. Open `Keylight-<version>-mac.dmg`, drag Keylight to Applications,
+   eject the disk image and open the copy in Applications.
+2. Connect your keyboard by USB, switch it on and choose it in setup.
+   Keylight drives supported lights directly over MIDI. If an older copy of
+   blocksd already controls your keyboard, quit it and reconnect the keyboard.
+3. For an experimental PartyKeys Bluetooth connection, see the
+   [keyboard guide](https://keylightpiano.app/guide#partykeys-bluetooth).
+   Keep USB available while testing.
 
-Local build targets and signing details are in [docs/INSTALLERS.md](INSTALLERS.md).
+Updates keep the same desktop profile in `~/Library/Application Support/lumi-app/`.
+You can back up your data in Settings before updating. For development ZIPs
+or locally built disk images, see [Installer notes](INSTALLERS.md).
 
-- The camera permission is only asked when you start hand tracking (Settings → Hand
-  tracking).
-- The keyboard's arrow and mode buttons work in the packaged app (its light service carries
-  a one-line change that is not upstream yet, see [Hardware buttons](#hardware-buttons)).
-- Progress and the log live in `~/Library/Application Support/lumi-app/`, so updating
-  the app keeps your stars. If something goes wrong, attach `app.log` from there to
-  your report.
+## Existing installations of blocksd
 
-## Advanced: installing blocksd by hand
-
-The packaged Mac app carries blocksd v0.6.0 and runs it itself. You only need this
-when you run Keylight from a source checkout (`npm start`), or when the setup screen
-says the key lights could not start. With
-[Homebrew](https://brew.sh):
-
-```sh
-brew install uv python@3.13
-uv tool install --python "$(brew --prefix python@3.13)/bin/python3.13" --from "git+https://github.com/hyperb1iss/blocksd@v0.6.0" blocksd
-```
-
-Keylight then starts it from `~/.local/bin/blocksd` as before. Use the `v0.6.0` tag, not
-`@main`: newer blocksd releases check the WebSocket's `Origin`, which Keylight's page does
-not satisfy yet. A blocksd you run yourself on port 9010 is always preferred over the one in
-the app, and the app never stops it.
+Keylight handles lighting directly, including when you run from source. Installing
+an older copy of [blocksd](https://github.com/hyperb1iss/blocksd) can prevent
+full-colour lighting. See [Optional Mac light service](#optional-mac-light-service)
+if you need to diagnose a keyboard with an existing service.
 
 ## Install on Windows
 
-Development builds also provide `Keylight-<version>-win-x64-Setup.exe`. The wizard installs
-for the current user without administrator privileges, creates Start menu shortcuts, and
-adds an uninstaller. Updating/uninstalling preserves progress and imported songs. Quit
-Keylight before installing or removing it. Donations are optional, and the installer never
-opens a browser or starts Keylight automatically. The portable ZIP remains available.
+Use a 64-bit PC with Windows 10 or 11.
+You can choose the installer or the portable ZIP on the
+[Releases page](https://github.com/scizerss/keylight-piano/releases).
 
-You need a 64-bit PC with Windows 10 or 11, and the keyboard. Windows support is new
-and has not been tried with a Piano M or LUMI Keys on Windows yet: please say how it goes
-in an [issue](https://github.com/scizerss/keylight-piano/issues).
+**Installer.** Quit Keylight, open `Keylight-<version>-win-x64-Setup.exe`
+and follow the steps. The installer uses your Windows account and creates
+Start menu shortcuts. Updating and uninstalling preserve imported songs and progress.
+
+**Portable ZIP**
 
 1. Download `Keylight-<version>-win-x64.zip` from the
    [Releases page](https://github.com/scizerss/keylight-piano/releases).
@@ -154,28 +138,22 @@ in an [issue](https://github.com/scizerss/keylight-piano/issues).
    `Keylight-<version>-win-x64` folder next to the zip, with a `Keylight` folder and a
    copy of these steps in it. You can move that folder anywhere, for example into
    Documents.
-3. Open the `Keylight` folder and double-click `Keylight.exe`. Keylight is not
-   code-signed, so the first time Windows may say "Windows protected your PC": click
-   **More info**, then **Run anyway**. (Right-click the zip, **Properties**, tick
-   **Unblock** and click **OK** before extracting it, and the warning does not appear.)
-   To find Keylight in the Start menu later, right-click `Keylight.exe` and choose
-   **Pin to Start**.
+3. Open the `Keylight` folder and double-click `Keylight.exe`.
+   Both downloads are unsigned. If Windows shows an unknown publisher warning,
+   verify the file against SHA256SUMS.txt on the release page before deciding
+   whether to use **More info** and **Run anyway**. If the file differs, stop.
+
 4. Plug the keyboard in over USB, switch it on, and open Keylight. Close other apps that
    use the keyboard first (ROLI Connect, a DAW): on most PCs only one app at a time can
    use a MIDI keyboard.
 
 What is different on Windows:
 
-- There is no light service on Windows: blocksd, which drives the per-key colours on a Mac, runs on macOS and Linux only. On
-  Windows Keylight lights the keys with plain MIDI notes: the note to play now, the next
-  notes and the notes practice waits for. Its own colours go out while Keylight runs, so
-  only those keys are lit, and come back as rainbow when it closes. Each note's velocity
-  picks its colour, so the light styles and your own colour work, within what the
-  keyboard's palette can show. Test lights and the setup run a light across the keys too.
-- Not on Windows for now: the brightness
-  slider, the light show after a song, finding the keys with the camera, moving the
-  keys' octave from the app (use the octave buttons on the keyboard: Keylight follows
-  them), the battery level, and the keyboard's arrow and mode buttons.
+- Keylight sends colours directly to compatible 24-key keyboards over MIDI.
+  Other supported models use note messages. Close any other program using
+  the keyboard, reconnect it and run Test lights in Settings.
+- For help, open Settings and choose Report a bug. Review your text before sending.
+
 - Progress and the log live in `%APPDATA%\lumi-app\`; takes are saved to
   **Videos > Keylight**.
 - Windows 11 with Smart App Control switched on may block unsigned apps like Keylight
@@ -192,7 +170,6 @@ cd keylight
 npm ci
 env -u ELECTRON_RUN_AS_NODE npm start    # run from source
 npm test                                 # unit tests (watchdog, takes, Windows build)
-scripts/build-blocksd.sh                 # build the light service (needs uv and Xcode tools)
 scripts/package.sh --zip-only            # build and zip Keylight.app
 ```
 
@@ -387,7 +364,7 @@ report how it goes in an [issue](https://github.com/scizerss/keylight-piano/issu
   finds several inputs that don't say what they are. Keylight remembers it, and
   shows it as "(not connected)" while it is unplugged rather than switching to another input.
   Without ROLI's software, Windows' USB MIDI 2.0 driver calls the keyboard "USBMidi2-ACX".
-- **Key lights:** blocksd only drives the 24-key keyboards, so Keylight sends MIDI notes for
+- **Key lights:** Keylight sends MIDI notes for
   the lights, on Mac as well as Windows (confirmed on Windows). A port named "USBMidi2-ACX" only gets them once you choose it by name,
   since any other device with that name would play them as music.
 - **Octave:** Keylight can't move this keyboard's octave or ask where it is, so the screen shows
@@ -417,16 +394,13 @@ Settings > Connection report after reviewing it.
   Run setup again) and press the far-left key of the left keyboard and the far-right key of the
   right one: that tells Keylight which is which and where each one's keys are. To play on just
   one, unplug the other (identical keyboards have the same name, so the list can't tell them apart).
-- **Joined with the magnetic connector, one USB cable:** the computer most likely sees one
-  keyboard. On a Mac, blocksd counts two and the screen shows 48 keys. Elsewhere, the setup works
-  it out when you press the two far ends, if the port is named for these keyboards; on any other
-  name (Windows' USB MIDI 2.0 driver calls every port "USBMidi2-ACX") set Settings > Number of keys
-  to 48. Go back to one
-  keyboard by running the setup again, or setting that back to Automatic.
-- **Key lights:** on a Mac with blocksd each keyboard gets its own frame, so the light styles
-  work across both. Otherwise they light from MIDI notes.
-  Nothing says which keyboard is on which side for the lights, so if they start on the right
-  one, use **Swap keyboards** in Settings or the setup.
+- **Joined with the magnetic connector, one USB cable:** your computer may see one
+  MIDI port. Run setup and press the two outside keys. If the keyboard still shows
+  only 24 keys, select 48 in Settings > Number of keys. Switch back to Automatic
+  when you return to one keyboard.
+- **Key lights:** Keylight can send separate colours to each compatible block
+  over MIDI. If you see only one side light up, check both connections and run setup again.
+
 - **Octave:** on two cables − and + move all 48 keys, and each song moves them to fit. If a
   keyboard's own octave button moves it, Keylight notices when you next play outside its range, and
   the setup puts everything right. Joined keyboards work like the 49-key keyboard: the screen stays
@@ -465,11 +439,15 @@ output and gesture MIDI input. Both start Off and require selection. The output 
 your live performance, independently of the keyboard-light output; **Silence external
 instrument** releases sustain and notes. It does not host plug-ins or replace a DAW.
 
-Airwave expression input consumes the CC21–31 stream produced by compatible host software.
-Raise, grasp and tilt smoothly modulate instrument sound; disabling/disconnecting resets them.
-This does **not** make Airwave appear in the ordinary camera list and does not replace ROLI
-Vision or the Ultraleap tracking runtime. IR170/runtime compatibility and hardware behavior
-remain unverified. See [docs/AIRWAVE.md](AIRWAVE.md).
+Airwave expression input uses the CC21 to CC31 gesture stream from compatible
+software. It can control the instrument sound independently of fingertip tracking.
+
+On Apple silicon Macs, the bundled helper can also connect to the local tracking
+runtime. Search for Airwave in Settings, connect and calibrate with your
+right index finger. Check notes across the piano. If the middle is offset,
+add a middle key. Use **Walk the keys** if a curve remains. See the
+[Airwave test steps](AIRWAVE-TESTER-STEPS.md) for a repeatable comparison.
+Fingertip alignment remains experimental.
 
 **Advisory finger coaching** compares a correctly played MIDI note's suggested finger with
 fresh, confident observations from the existing camera beta. Missing, stale or ambiguous
@@ -478,49 +456,51 @@ fingers are reported as uncertain and never change the note score. It currently 
 
 ## Lighting
 
-Per-key RGB through blocksd (`renderer/daemon.js`). blocksd's program owns the LEDs,
-so the app draws the keys on every screen, in the light style chosen in Settings (or
-with the keyboard's mode button):
+Keylight drives per-key RGB directly over MIDI on Mac, Windows, iPhone, iPad and
+Android. For LUMI Keys and Piano M on firmware 1.3.0 or newer it uploads a small
+program to each block over USB or Bluetooth (`renderer/blocks-leds.js`, adapted
+from blocksd 0.8.0 under the ISC licence). On a row joined over two Bluetooth
+connections, each connection drives its own block. Keys keep playing while the
+program draws the current light style:
 
 - **Piano**: white. Keys are dark until you play them.
-- **Pro**: hand colours. Song notes are blue (left hand) or orange (right hand); keys
-  you play light in the colour of their half of the keyboard. Every C glows faintly in
-  its half's colour.
+- **Pro**: hand colours. Song notes are blue (left hand) or orange (right hand). Keys
+  you play light in the colour of their half of the keyboard. Every C glows faintly
+  in its half's colour.
 - **Stage**: a colour per note. The whole keyboard glows faintly in a rainbow.
 - **User**: your own colour (Settings → Your colour) for everything.
 
-In a song the next note group is dim, the note sounding now is at full colour, notes
-you must press pulse while practice waits, and judgements flash. After a song the
-keys play a star ceremony. The device UID is a 64-bit integer, so it is passed as raw
-decimal text (a JS Number would corrupt it).
+In a song the next notes are dim, current notes are at full colour, and notes you
+must press pulse while practice waits. Judgements flash and the keys play a star
+ceremony after a song. The keyboard's own lighting returns when the app goes to
+the background or closes. The program uses temporary memory. Keylight reads
+battery and charging status from the keyboard and follows its octave buttons.
 
-The packaged Mac app runs its own copy of blocksd from `Contents/Resources/blocksd`
-(a PyInstaller build of blocksd v0.6.0 with the `button_id` change, made by
-`scripts/build-blocksd.sh`). `renderer/blocksd-supervisor.cjs` starts it as a child of the app on a
-random loopback port (passed to the page as `?daemonPort=`), restarts it with a growing delay
-when it exits, stops it when the app quits (by its PID, never by name) and logs its output to
-`app.log` as `[blocksd]`. If a blocksd already answers on 9010 (one you installed), the app uses
-that and starts nothing. blocksd has no login: anything on this Mac could reach its port, which is
-loopback-only and different on every launch. A Unix socket with a bridge in the main process
-would be stronger and is future work. Runs from source, and `LUMI_NO_KEYBOARD`, keep the older
-behaviour below (no daemon at all for `LUMI_NO_KEYBOARD`).
+If a keyboard cannot run the program (older firmware, a 49-key ROLI Piano or
+a timeout), Keylight sends MIDI notes to light the keys. When Keylight can read
+the keyboard's own colours, it saves them before blanking the background lights
+and restores them on exit. MIDI notes light white on current LUMI firmware.
 
-Without the bundled daemon (a source checkout), the app runs a blocksd installed by hand
-(`~/.local/bin/blocksd run`) the same way, as a tracked child that it stops when it quits. The
-child of the packaged app also ends itself if the app dies (its stdin is a pipe the app owns),
-and a left-over one is only stopped when its command line, start time and per-launch token match
-the pid file. A watchdog in `main.js` asks the daemon for its devices every 20 s. If blocksd has listed no
-device for a minute while macOS still shows the keyboard on USB (`ioreg -p IOUSB`), the
-keyboard has dropped off the daemon: the app restarts the blocksd it started, at most once every
-3 minutes, and notes it in `app.log` (`[watchdog]` / `[daemon]` lines).
+### Optional Mac light service
 
-On Windows blocksd does not run (it is built for macOS and Linux), and the app never
-starts it. Without the light service, on either system, the app sends the keyboard
-plain MIDI note-ons and its built-in program lights those keys from a fixed colour
-table (`renderer/app.js`, "Tier-B light fallback"): velocity 127 for the note sounding
-now, 20 for the next group, 110 for notes practice waits for. On Windows the setup's
-light check and Test lights sweep the keys the same way. A blocksd that is already
-running on port 9010 is still used, on Windows too.
+The Mac app drives the keyboard directly by default. To supervise a local
+service for diagnostics, run with `KEYLIGHT_BLOCKSD=1`. A source build
+can use `~/.local/bin/blocksd`. Only a separate [diagnostic ZIP](INSTALLERS.md#optional-diagnostics)
+can include a copy of the old service. The standard release excludes it.
+`LUMI_NO_KEYBOARD=1` skips MIDI and service startup.
+
+The desktop renderer can connect to a service already listening on port 9010.
+When the service controls a keyboard, it has exclusive use of BLOCKS API mode.
+A service that reports support for 24-key frames can provide full-colour lights.
+An older service such as v0.6.0 holds the keyboard but cannot accept key frames.
+Keylight shows that in Settings and the connection report and uses MIDI notes.
+Quit the older service to let Keylight drive the lights directly, or use a
+compatible service at version 0.8 or newer.
+
+When enabled, the bundled supervisor uses a private loopback port for its child,
+logs to `app.log`, restarts the child when it exits, and stops it when Keylight
+quits. The watchdog can restart a child Keylight owns if it stops seeing a keyboard
+that is still connected over USB.
 
 ## Sound
 
@@ -596,25 +576,11 @@ them, the optional generated band adds bass and hi-hat.
 
 ## Hardware buttons
 
-Button presses come through blocksd's `button` events. Upstream blocksd does not yet
-say which button was pressed, so the arrow and mode buttons need a one-line change in
-blocksd (tested on blocksd commit `45e3751`; the octave buttons and everything else
-work without it). `scripts/build-blocksd.sh` applies this change to the daemon inside the
-packaged Mac app. For a blocksd you install by hand, in the installed blocksd's `blocksd/api/events.py`, add `button_id`
-to `broadcast_button`:
-
-```diff
-         msg = {
-             "type": "button",
-             "uid": event.uid,
-+            "button_id": event.button_id,
-             "action": "press" if event.is_down else "release",
-         }
-```
-
-With uv's default layout the file is
-`~/.local/share/uv/tools/blocksd/lib/python3.13/site-packages/blocksd/api/events.py`.
-Reinstalling blocksd undoes the change; then quit and reopen Keylight.
+On compatible 24-key keyboards, Keylight reads button events directly over MIDI.
+The octave buttons also work without installing a helper service.
+When using an older external service for diagnostics, arrow and mode controls
+need button events that identify the pressed button. The optional diagnostic
+build of blocksd adds `button_id` to those events.
 
 ## Files
 
@@ -643,7 +609,7 @@ scripts/record.sh       demo video (mp4 + gif) from LUMI_FRAMES
 scripts/record-clip.sh  demo clip with sound (60 fps mp4) from the take recorder
 scripts/measure-take-sync.py  sound/picture sync of a take or clip (numpy + scipy)
 scripts/test-watchdog.js  blocksd watchdog tests (npm test)
-scripts/build-blocksd.sh  builds the daemon for the Mac app (native/blocksd, native/build)
+scripts/build-blocksd.sh  builds an optional diagnostic service (native/blocksd, native/build)
 renderer/blocksd-supervisor.cjs  runs and supervises that daemon (scripts/test-blocksd-supervisor.js)
 scripts/test-take-download.js  which downloads main.js saves as takes (npm test)
 scripts/test-package-win.js  the Windows build's zip and fuse code (npm test)
@@ -694,13 +660,9 @@ for documenting Airwave expression and the wider device protocols.
 
 ## Roadmap
 
-- **Windows (beta)**: works today with key lights from MIDI notes.
-  Light styles use the keyboard palette; brightness, hardware buttons and battery still
-  need the separate light service. Hardware feedback remains welcome.
-- **Android**: Keylight for Android is a separate paid app. Its project is not in this repository.
-- **iPhone and iPad**: a separate paid App Store app.
-- **Hand tracking**: advisory fingering feedback is implemented; full Airwave camera tracking,
-  stronger calibration and wider keyboards need further validation.
+- Test full-colour lighting on more Windows hardware and firmware versions.
+- Validate the experimental PartyKeys Bluetooth connection on more Apple silicon Macs.
+- Check Airwave alignment against real key presses on a wider range of keyboards.
 
 ## Support
 

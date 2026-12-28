@@ -57,7 +57,7 @@ Keylight for desktop is free and open source under GPL 3.0 or later. Releases th
 
 For desktop downloads, go to the [latest release page](https://github.com/scizerss/keylight-piano/releases/latest) and follow the steps for your system. Windows is in beta and has had limited hardware testing; if something is wrong, open an [issue](https://github.com/scizerss/keylight-piano/issues).
 
-Keylight for Android is a separate paid app. Its project is not in this repository.
+Android development continues separately. There is no public Play Store release yet.
 
 <p align="center">
   <img src="media/screen-home.jpg" width="720" alt="The Home screen with today's goal, the next lesson and the course">
@@ -292,7 +292,10 @@ Its limits, honestly: it cannot tell hovering from pressing, and accuracy drops 
 
 Keylight can use the Airwave's hand-gesture MIDI (raise, tilt, grasp) to shape the sound. Turn it on in **Settings** > **External instruments & gestures**.
 
-Finger tracking from the Airwave is being tested with volunteers and is not confirmed to work.
+On Apple silicon Macs, **Airwave sensor** in Settings uses a bundled helper and
+ROLI Airwave Control for experimental fingertip tracking. Follow the
+[Airwave test steps](AIRWAVE-TESTER-STEPS.md) to check alignment before using
+finger coaching. A stable connection alone cannot confirm correct key positions.
 
 ## Support my device
 
@@ -306,36 +309,30 @@ Never included in the report: serial numbers, file paths, user names, song title
 
 ## Backups
 
-**Settings** > **Progress** saves your library, settings and progress to one `.keylightbackup` file. Restore it later, or on another computer.
+Go to **Settings** > **Data and backup** > **Back up songs and progress**.
+Keep the `.keylightbackup` file outside Keylight. Before changing devices or
+leaving the beta, check that the backup includes recordings. If the app says
+they were left out, save those separately before removing anything.
 
-Keylight also keeps the last three daily automatic backups.
-
-> Note: keep a copy of the backup file outside the app. It contains your imported songs and private settings.
+Automatic backups stay on this device. They omit recordings.
 
 ## Troubleshooting
 
 ### The keys do not light up on a Mac
 
-The packaged Mac app carries its own light service ([blocksd](https://github.com/hyperb1iss/blocksd)) and Keylight starts and restarts it, so there is nothing to install. You only need the by-hand install when you run Keylight from a source checkout (`npm start`), or when the setup screen says the key lights could not start. With [Homebrew](https://brew.sh):
-
-```sh
-brew install uv python@3.13
-uv tool install --python /opt/homebrew/bin/python3.13 --from "git+https://github.com/hyperb1iss/blocksd@v0.6.0" blocksd
-```
-
-Keylight then starts it from `~/.local/bin/blocksd`.
-
-> Note: use the `v0.6.0` tag, not `@main`. Newer blocksd releases check the WebSocket's `Origin`, which Keylight's page does not satisfy yet. A blocksd you run yourself on port 9010 is always preferred over the one in the app, and the app never stops it.
-
-If one key is stuck lit, run **Settings** > **Keyboard lights** > **Test lights**: it sweeps a light across every key and clears any stuck light. The keyboard's battery level shows there too.
+Keylight controls the lights directly over MIDI. Close other music software
+using the keyboard. If you have an older blocksd service running, quit it.
+Reconnect the keyboard and run **Test lights** in Settings. For an experimental
+PartyKeys Bluetooth connection, see the [connection guide](https://keylightpiano.app/guide#partykeys-bluetooth).
 
 ### The keys do not light up on Windows
 
-There is no light service on Windows; it is built for macOS and Linux. Keylight lights the keys with plain MIDI notes: the note to play now, the next notes, and the notes practice waits for.
+1. Close any other app using the keyboard. Windows can limit a MIDI port to one app at a time.
+2. Connect the keyboard by USB and switch it on.
+3. Choose the correct keyboard in Settings, then run **Test lights**.
 
-1. Close ROLI Connect and any DAW or other app that uses the keyboard. On most PCs only one app at a time can use a MIDI keyboard.
-2. Check that the keyboard is plugged in over USB and switched on.
-3. Run **Settings** > **Run setup again** and let the light check sweep the keys.
+Compatible 24-key models support direct colour control. Other supported keyboards
+use note messages and may show a smaller set of colours.
 
 ### Keylight does not see the keyboard
 
@@ -380,7 +377,10 @@ The camera permission is only asked when you start hand tracking.
 
 ### Other problems
 
-If the app misbehaves in the player, the first things worth trying are **Settings** > **Run setup again**, closing other apps that use the keyboard, and **Settings** > **Keyboard lights** > **Test lights**. For anything else, open an [issue](https://github.com/scizerss/keylight-piano/issues) and attach `app.log`.
+Choose **Report a bug** in Settings or use the [website form](https://keylightpiano.app/report).
+Describe what went wrong and what you expected. You can review the report, copy it
+or open a draft in your email app. Send it when ready. For public discussion,
+[join the Keylight Discord](https://keylightpiano.app/community).
 
 ## Supporting the project
 
