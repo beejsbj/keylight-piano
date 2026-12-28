@@ -13336,15 +13336,19 @@ async function runSelfTest() {
       check('goal ring maths', g.mins === 5 && g.frac === 0.5 && !g.done && g.left === 5 && g2.done && g2.frac === 1 && g3.mins === 0 && cleanGoal(7) === 10 && cleanGoal('20') === 20 && crossedGoal(599, 600, 10) && !crossedGoal(600, 601, 10) && !crossedGoal(0, 599, 10))
       const days = store.get('lumi.days', {}); days[todayKey()] = 300; store.set('lumi.days', days)
       settings.goalMin = 10
+      // updateGoal queues the arc after laying it out. A hidden Electron
+      // window can take a second to draw its next frame.
+      const afterGoalFrame = () => Promise.race([new Promise((resolve) => requestAnimationFrame(resolve)), sleep(2500)])
       updateHome()
-      await sleep(250)
+      await afterGoalFrame()
       check('goal ring shows 5 of 10', $('goalNow').textContent === '5' && $('goalTotal').textContent === '10' && /^50(\.0)?,? 100$/.test($('goalArc').style.strokeDasharray) && !$('goalRing').classList.contains('done'), $('goalArc').style.strokeDasharray)
       const goalName = () => $('goalRing').getAttribute('aria-label')
       check('goal progress keeps word boundaries for voice control', $('goalRing').querySelector('.gr-text').textContent.trim() === '5 of 10 min 5 min to go')
       check('goal ring voice label follows visible progress', goalName().includes('5 of 10 min') &&
         goalName().startsWith(STUDIO ? $('todayLine').textContent : '5 of 10 min 5 min to go'))
-      settings.goalMin = 5; updateGoal(); await sleep(50)
+      settings.goalMin = 5; updateGoal(); await afterGoalFrame()
       check('goal reached state', $('goalRing').classList.contains('done') && $('goalNote').textContent === 'Goal reached')
+      check('goal ring fills at the target', /^100(\.0)?,? 100$/.test($('goalArc').style.strokeDasharray), $('goalArc').style.strokeDasharray)
       check('changing daily goal updates the visible and spoken target', goalName().includes('5 of 5 min') &&
         goalName().includes('Goal reached') && (!STUDIO || $('todayLine').textContent.endsWith('5 of 5 min')))
       // shortcuts and About
