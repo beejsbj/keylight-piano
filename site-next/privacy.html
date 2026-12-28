@@ -4,97 +4,138 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Keylight privacy</title>
+<link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <meta name="description" content="What Keylight keeps on your device, what goes online and when, how the camera and device reports work, and what this website does.">
-<meta name="theme-color" content="#070818">
+<meta name="theme-color" content="#0b0b0d">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Keylight privacy">
+<meta property="og:description" content="What Keylight keeps on your device, what goes online and when, how the camera and device reports work, and what this website does.">
+<meta property="og:url" content="https://keylightpiano.app/privacy">
+<meta property="og:image" content="https://keylightpiano.app/img/og.jpg">
+<meta property="og:image:alt" content="Falling notes above the Keylight piano keyboard">
 <link rel="canonical" href="https://keylightpiano.app/privacy">
 <link rel="stylesheet" href="style.css">
-<link rel="stylesheet" href="privacy.css">
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
 
-<header class="nav" id="nav">
-  <a class="brand" href="index.html" aria-label="Keylight, back to the site">
-    <svg viewBox="0 0 28 28" aria-hidden="true"><rect x="2" y="4" width="6" height="20" rx="2"/><rect x="11" y="4" width="6" height="20" rx="2" class="lit"/><rect x="20" y="4" width="6" height="20" rx="2"/></svg>
-    Keylight
-  </a>
-  <nav aria-label="Sections">
-    <a href="index.html">Back to the site</a>
-  </nav>
-  <a class="tip" href="https://ko-fi.com/scizers" rel="noopener"><span aria-hidden="true">&#9829;</span> Support</a>
-  <a class="btn btn-small" href="index.html#download">Download</a>
+<header class="nav">
+  <div class="wrap nav-inner">
+    <a class="brand" href="index.html"><svg viewBox="0 0 28 28" aria-hidden="true"><rect x="2" y="4" width="6" height="20" rx="2"/><rect x="11" y="4" width="6" height="20" rx="2" class="lit"/><rect x="20" y="4" width="6" height="20" rx="2"/></svg>Keylight</a>
+    <nav aria-label="Main">
+      <a href="iphone.html">iPhone &amp; iPad</a>
+      <a href="index.html#download">Mac &amp; Windows</a>
+      <a href="guide.html">Guide</a>
+    </nav>
+    <a class="btn btn-small" href="index.html#download">Get Keylight</a>
+  </div>
 </header>
 
 <main id="main">
   <div class="wrap">
-    <div class="privacy-head">
+    <div class="reading-head">
       <h1>Privacy</h1>
       <p>Keylight collects nothing about you.</p>
     </div>
   </div>
 
-  <div class="privacy-wrap">
-    <p>This policy covers Keylight for desktop. Keylight for Android is a separate paid app. Its project is not in this repository.</p>
-    <section id="what-stays-on-your-device">
-      <h2>What stays on your device</h2>
-      <p>Your settings, your practice progress, your imported songs and your recordings are saved only in the app's private storage on your device. The app has no server of its own.</p>
-      <p>There is no account and no sign-in. There are no ads, no analytics, no crash reporting and no tracking code, and no third-party SDK that collects data. Your songs, recordings, progress and settings are not uploaded anywhere.</p>
-      <p>When you import a song, a recording or a score, Keylight reads that file through the system file picker. It is converted on your device and stays there.</p>
-    </section>
-
-    <section id="what-goes-online-and-when">
-      <h2>What goes online and when</h2>
-      <p>The desktop app for Mac and Windows has one optional feature that goes online. When you import a recording and leave "Look up cover art and lyrics" switched on, Keylight sends the song title and artist, and the length of the track, to two public services:</p>
-      <ul>
-        <li><b>itunes.apple.com</b>, Apple's public search service, for cover art. Apple's privacy policy applies.</li>
-        <li><b>lrclib.net</b>, LRCLIB, an open lyrics database, for lyrics. LRCLIB's policy applies.</li>
+  <div class="wrap reading-grid">
+    <nav class="toc" aria-label="On this page">
+      <p class="toc-label">On this page</p>
+      <ul class="toc-list">
+        <li><a href="#what-stays-on-your-device">What stays on your device</a></li>
+        <li><a href="#what-goes-online-and-when">What goes online and when</a></li>
+        <li><a href="#iphone-and-ipad">iPhone and iPad</a></li>
+        <li><a href="#camera">Camera</a></li>
+        <li><a href="#bug-reports">Bug reports and community</a></li>
+        <li><a href="#reporting-a-device">Reporting a device</a></li>
+        <li><a href="#backups">Backups</a></li>
+        <li><a href="#this-website">This website</a></li>
+        <li><a href="#support">Support</a></li>
+        <li><a href="#questions">Questions</a></li>
       </ul>
-      <p>Nothing else is sent. This happens only while you import, and only if the option is on.</p>
-    </section>
+    </nav>
+    <div class="reading-content">
+      <section id="what-stays-on-your-device">
+        <h2>What stays on your device</h2>
+        <p>Your settings, your practice progress, your imported songs and your recordings are saved locally on your device. On Android they are not backed up to the cloud, and uninstalling Keylight deletes them. The app has no server of its own.</p>
+        <p>There is no account and no sign-in. There are no ads, no analytics, no in-app crash reporter and no tracking code, and no third-party SDK that collects data. Your songs, recordings, progress and settings are not uploaded anywhere.</p>
+        <p>When you import a song, a recording or a score, Keylight reads that file through the system file picker. It is converted on your device and stays there.</p>
+      </section>
 
-    <section id="camera">
-      <h2>Camera</h2>
-      <p>The camera is optional. It is used only for the hand-tracking preview, and only after you switch it on and allow it. You can say no and use everything else.</p>
-      <p>Video frames are analysed on your device and are never saved, recorded or uploaded. The camera is asked for only when you press Start camera, under Settings &#8250; Hand tracking.</p>
-    </section>
+      <section id="what-goes-online-and-when">
+        <h2>What goes online and when</h2>
+        <p>The desktop app for Mac and Windows has one optional feature that goes online. When you import a recording and leave "Look up cover art and lyrics" switched on, Keylight sends the song title and artist, and the length of the track, to two public services:</p>
+        <ul>
+          <li><b>itunes.apple.com</b>, Apple's public search service, for cover art. Apple's privacy policy applies.</li>
+          <li><b>lrclib.net</b>, LRCLIB, an open lyrics database, for lyrics. LRCLIB's policy applies.</li>
+        </ul>
+        <p>Nothing else is sent. This happens only while you import, and only if the option is on.</p>
+        <p>The Android app has no internet permission, so it cannot connect to a server. It shows its screens from files inside the app, and its web view is set to block connections to other sites. The only time it leaves the app is when you tap a link, such as the project page: the link opens in your browser, where that site's own privacy policy applies.</p>
+      </section>
 
-    <section id="reporting-a-device">
-      <h2>Reporting a device</h2>
-      <p>Settings has a Support my device tool, for keyboards that are missing, unlit or only half working. It builds a plain-text report about your keyboard: its MIDI ports, how the keyboard identifies itself, and a short key test with statistics only.</p>
-      <p>Nothing is sent automatically. The report leaves your device only if you copy it, save it, or attach it to a GitHub issue yourself.</p>
-      <p>It never includes serial numbers, file paths, user names, song titles, recordings, your progress, or the notes you played.</p>
-    </section>
+      <section id="iphone-and-ipad">
+        <h2>iPhone and iPad</h2>
+        <p>Song import on iPhone and iPad does not use the network. Cover art and lyrics are read from the file when available. The optional iTunes and LRCLIB lookup is available on desktop only. The iPhone and iPad app has no accounts, no ads, no analytics and no tracking. Your songs, progress and settings stay in the app on your device.</p>
+        <p>Apple handles App Store purchases and restores through StoreKit. During the beta, Apple can share crash reports and feedback you send through TestFlight with the developer.</p>
+        <p>Deleting the app removes its local data, including its automatic progress backup. Copies you exported or kept in a device backup remain until you delete those separately. You can change microphone and Bluetooth permissions in Settings under Privacy &amp; Security.</p>
+        <p>The app uses Bluetooth only to connect to a MIDI keyboard that you choose. It does not use the camera. Keylight does not listen while you play. The app uses the microphone only when you choose <b>Add a song</b> &gt; <b>Record</b>. Recordings stay on your device.</p>
+        <p>The app saves an automatic backup of your progress in its own folder, which the Files app shows as Keylight. That backup stays on your device. It reaches iCloud or your computer only as part of an iPhone or iPad backup that you have turned on, and it is never sent to us. <a href="iphone.html">Help for iPhone and iPad</a></p>
+      </section>
 
-    <section id="backups">
-      <h2>Backups</h2>
-      <p>Settings &#8250; Progress saves your library, your settings and your progress to one .keylightbackup file, which you can restore later or on another computer. Keylight also keeps the last three daily automatic backups.</p>
-      <p>Keylight does not upload the backup file. Where it goes is up to you.</p>
-    </section>
+      <section id="camera">
+        <h2>Camera</h2>
+        <p>On desktop, the camera is optional. It is used only for the hand-tracking preview, and only after you switch it on and allow it. You can say no and use everything else.</p>
+        <p>Video frames are analysed on your device and are never saved, recorded or uploaded. The camera is asked for only when you press Start camera, under Settings &#8250; Hand tracking.</p>
+      </section>
 
-    <section id="this-website">
-      <h2>This website</h2>
-      <p>This site is a set of plain files. It sets no cookies, has no analytics, and loads no third-party scripts or fonts. The videos and images come from this site.</p>
-      <p>The main page asks GitHub's public release API for the newest release, so your browser contacts api.github.com when the page loads. If that request fails, the download buttons open the releases page on GitHub.</p>
-      <p>This privacy page runs no JavaScript and loads nothing from other sites. Apart from the request to api.github.com, the pages on this site make no requests to other sites.</p>
-    </section>
+      <section id="bug-reports">
+        <h2>Bug reports and community</h2>
+        <p><a href="report.html">Report a bug</a> prepares a draft on your device. It includes your message, the app version and platform when shown, and any technical details you choose to include. It never uploads your draft to this site or automatically attaches files or logs.</p>
+        <p>Opening email passes the draft to your email app. Sending it gives Keylight support your email address, message and any attachments so we can investigate and reply. Copying places the text on your clipboard. Review reports for personal information before sending them.</p>
+        <p>The <a href="community.html">community page</a> links to Discord. Going there is optional. Its own privacy rules apply, and other members can read what you post. Keep private reports in email.</p>
+      </section>
 
-    <section id="support">
-      <h2>Support</h2>
-      <p>You can leave a tip at <a href="https://ko-fi.com/scizers" rel="noopener">ko-fi.com/scizers</a>. The link opens Ko-fi in your browser. Keylight does not see your payment details or whether you donated, and Ko-fi's own privacy policy applies.</p>
-    </section>
+      <section id="reporting-a-device">
+        <h2>Reporting a device</h2>
+        <p>Settings has a Support my device tool, for keyboards that are missing, unlit or only half working. It builds a plain-text report about your keyboard: its MIDI ports, how the keyboard identifies itself, and a short key test with statistics only.</p>
+        <p>Nothing is sent automatically. The report leaves your device only if you copy it, save it, share it by email or post it to a public issue yourself.</p>
+        <p>Keylight filters common names, serial numbers and file paths from device reports. Check device names and anything you type before sharing. Your library, recordings, progress and individual notes are left out.</p>
+      </section>
 
-    <section id="questions">
-      <h2>Questions</h2>
-      <p>For a question about privacy, or a request about data, open an issue at <a href="https://github.com/scizerss/keylight-piano/issues" rel="noopener">github.com/scizerss/keylight-piano/issues</a>.</p>
-      <p>The source code is public at <a href="https://github.com/scizerss/keylight-piano" rel="noopener">github.com/scizerss/keylight-piano</a>, so you can check every statement on this page.</p>
-    </section>
+      <section id="backups">
+        <h2>Backups</h2>
+        <p>Settings &#8250; Data and backup saves your library, your settings and your progress to one .keylightbackup file, which you can restore later or on another computer. Desktop Keylight also keeps the last three daily automatic backups.</p>
+        <p>Keylight does not upload the backup file. Where it goes is up to you. On Android, the app's own data is not backed up to the cloud.</p>
+      </section>
+
+      <section id="this-website">
+        <h2>This website</h2>
+        <p>This site is a set of plain files. It sets no cookies, has no analytics, and loads no third-party scripts or fonts. The audio and images come from this site.</p>
+        <p>The main page asks GitHub's public release API for the newest release, so your browser contacts api.github.com when the page loads. If that request fails, the download buttons open the releases page on GitHub.</p>
+        <p>This privacy page runs no JavaScript and loads nothing from other sites. Apart from the request to api.github.com, the pages on this site make no requests to other sites.</p>
+      </section>
+
+      <section id="support">
+        <h2>Supporting the desktop project</h2>
+        <p>The free Mac and Windows app takes tips. You can leave one at <a href="https://ko-fi.com/scizers" rel="noopener">ko-fi.com/scizers</a>. The link opens Ko-fi in your browser. Keylight does not see your payment details or whether you donated, and Ko-fi's own privacy policy applies.</p>
+      </section>
+
+      <section id="questions">
+        <h2>Questions</h2>
+        <p>For a privacy question or data request, email <a href="mailto:support@keylightpiano.app">support@keylightpiano.app</a>.</p>
+        <p>The desktop source code is public at <a href="https://github.com/scizerss/keylight-piano" rel="noopener">github.com/scizerss/keylight-piano</a>.</p>
+      </section>
+    </div>
   </div>
 </main>
 
 <footer class="foot">
   <div class="wrap">
     <p>Keylight is an unofficial community project. It is not affiliated with or endorsed by ROLI. LUMI and ROLI are trademarks of their owner.</p>
-    <p>Desktop software under GPL 3.0 or later.</p>
+    <p>Desktop software under GPL 3.0 or later. <a href="iphone.html">iPhone and iPad help</a> · <a href="report.html">Report a bug</a> · <a href="community.html">Discord</a></p>
   </div>
 </footer>
 

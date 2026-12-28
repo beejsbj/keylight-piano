@@ -120,7 +120,9 @@ hyperb1iss, installed separately (not bundled). The LED command framing follows 
 public notes of the LUMI-lights project and the JUCE BLOCKS protocol definitions.
 
 ## Songs and artwork
-The built-in songs are public-domain compositions; the arrangements in `renderer/songs/`
+Six of the built-in songs, the Keylight Originals (`renderer/songs/original-*.xml`), are new pieces
+written for this project with the help of an AI model and are distributed under GPL-3.0-or-later.
+The others are public-domain compositions; the arrangements in `renderer/songs/`
 were written for this project and are distributed under GPL-3.0-or-later. The cover art in
 `renderer/covers/` and the app icon were made with AI image tools for this project and,
 to the extent anyone holds rights in them, are distributed under GPL-3.0-or-later.

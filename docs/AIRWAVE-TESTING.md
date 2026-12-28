@@ -1,122 +1,187 @@
-# Airwave finger tracking: tester guide (experimental)
+# Testing Airwave on Mac
 
-**Status: hardware unverified.** Nobody has yet shown that a ROLI Airwave can feed
-fingertip positions to software other than ROLI's. This build exists to find out. It is
-not the original Learn app's finger scoring and does not claim parity with it.
+The tester targets Apple silicon (M1 or later) on macOS 13 or newer,
+matching [ROLI's Airwave requirements](https://roli.com/us/product/airwave-create).
 
-Keylight's regular Airwave support (the gesture MIDI input in Settings) is unchanged and
-separate: it carries hand-level expression only, never fingers.
+Start with the [calibration steps](AIRWAVE-TESTER-STEPS.md). A tester on a 49-key
+ROLI Piano reported that Test 2 connected through the bundled helper and ROLI
+LeapC 7.8.0. Their report recorded 74,139 frames, all ten fingertips, a recent
+sample of 92 fps and no connection losses or library errors. Only 12 of 75
+right-index checks matched. Two measurements at C5 were about 16 and 17 mm
+towards higher keys, with smaller errors at C3 and C7. This confirms a working
+connection on that setup. Full-row alignment, absolute distances, reliable startup
+after a reboot, simultaneous use with other apps and other runtime versions still
+need hardware checks.
 
-## What the test build does
+## Compare the same notes
 
-1. Starts a small helper (`keylight-leap-helper`, in the app) only after you press
-   **Connect**. The helper loads **your own installed Ultraleap tracking runtime** (LeapC),
-   asks its tracking service for hands and prints fingertip positions for Keylight.
-   Nothing from Ultraleap or ROLI is inside Keylight, and it never requests camera images.
-2. Keylight maps the fingertips to the keys with a two-key calibration and, during a song,
-   compares the finger on each pressed key with the song's suggested finger. This is
-   **advisory**: unclear readings are not judged and your score never changes.
-3. **Export test report** writes a short text file of counts and device classes for you to
-   review and send.
+Measure C3 and C7 on the tester's keyboard, then check C3, C4, C5, C6 and C7
+three times. Export the two-key report first. Add the suggested middle key
+(C5 on this range), lift and press it again. Repeat the checks, including keys
+between the anchors. A match at C5 alone is expected after fitting that point.
+It cannot tell us whether the correction helps the rest of the keyboard.
+The offset shown under Key check is an estimate along the sensor's key row.
+Write down both the sign and size separately if you want to compare runs.
 
-The build is named *Keylight Airwave Test* and keeps its own settings and progress, so it
-does not touch a normal Keylight install.
+**Right index matched** is the only success state. **Missed** can still show
+the name received from MIDI. **Unclear** covers stale or incomplete tracking
+and other ambiguous observations. Each counts towards the total. The report
+breaks the checks down by outcome, reason and physical third of the keyboard.
+Reset checks starts a new sample. Changing the calibration or changing keyboards
+also clears check counts. Use 2 keys retains the two original anchors.
 
-## Requirements
+## Check the whole keyboard
 
-| | Mac (supported test path) | Windows |
-|---|---|---|
-| Computer | Apple silicon, macOS 13 or newer (ROLI's own requirement for Airwave) | not available in this build: no helper ships for Windows yet |
-| Software you install | Ultraleap hand tracking software for macOS (Gemini V5 or newer), from Ultraleap | |
-| Device | Airwave plugged in directly by USB. **Disconnect every other Ultraleap or Leap Motion sensor during the trial.** | |
+Choose **Walk the keys** if only part of the keyboard lines up. It needs at
+least 20 white keys from the lower anchor to the upper one. Keep the same
+hand, depth and lift as during calibration. For C3 to C7, follow 29 white
+key prompts. Keylight measures the finger after it settles. It sets aside
+six white keys, estimates a smooth correction, then asks for twelve new
+presses on white and black keys across the row. It checks where the finger
+was when the key sounded, as during playing.
 
-Install the Ultraleap software from Ultraleap's own site and follow its prompts (it may ask
-to approve a system extension). Keylight never installs drivers and never stops or restarts
-any service. ROLI Airwave Control may also be installed; whether it allows a second program
-to read the cameras is part of what this test finds out.
+Keylight compares those presses with the existing calibration and the two
+endpoints alone. At least ten positions must line up within 0.4 white key
+widths. It also checks for lost matches, worse sections and a clear overall
+improvement. The session keeps the old settings when the evidence is weak.
+Choose **Undo walk** to remove a saved correction. **Restore walk** is
+available on the same setup until the session ends or you calibrate again.
+Recheck after moving the keyboard or sensor. The exercise tests lateral
+position. It leaves the stricter finger identification rules in place.
 
-## Steps
+## Read the status
 
-1. Open **Keylight Airwave Test**. If macOS blocks it, right-click the app, choose Open.
-2. Settings, **Airwave finger tracking**. Set *Finger source* to *Airwave sensor
-   (experimental)* and press **Connect**.
-3. Read **Status**. Each message says what to do:
+| What Keylight reports | What to check |
+| --- | --- |
+| No tracking helper in this build | Use the Apple silicon version of Keylight 1.4 or newer. The old 1.0.0 app lacks the executable. |
+| Tracking software not found | Install Airwave Control in Applications with ROLI Connect. |
+| Library could not load | The helper could not verify the path and permissions, or macOS could not load it. Reinstall the vendor app. Keep the permission checks intact. |
+| Tracking service did not respond | Check the service matching the loaded library. Opening Control alone may leave the service stopped. |
+| Service running, no tracking device reported | Check USB and the driver. If libtrack_server is running, it may own the sensor even if it reports no devices. |
+| Device found, no tracking data yet | The service sent a device event. Check whether tracking is enabled. |
+| Receiving frames, no hands visible | There are fresh frames but no usable tips. Move one hand into view. |
+| Receiving fingertips | Verify each hand separately, then calibrate and check keys in Settings. |
+| Streaming stopped | The last frame is over two seconds old. Check the connection and reconnect. |
 
-   | Status | Meaning |
-   |---|---|
-   | Ultraleap tracking software not found | the runtime (LeapC) is not installed where Keylight looks |
-   | Tracking service not running | runtime found, service off: start Ultraleap Hand Tracking |
-   | Service running, no tracking device reported | the service does not report any device (plug the Airwave in directly, wait 10 s; then try with ROLI Airwave Control closed) |
-   | Device found, no tracking data yet | a device is reported: hold your hands above it |
-   | Receiving fingertips | frames with hands are arriving |
+ROLI documents different driver controls for [macOS 26, 15 and older systems](https://support.roli.com/en/support/solutions/articles/36000583848-activating-the-camera-driver-for-airwave-mac-os-).
+On macOS 26 the setting is under ROLI Airwave Control Extensions. macOS 15
+uses Driver Extensions and UltraleapUVCDriver. Older versions use Privacy &
+Security. The vendor driver and a separate Ultraleap service are different things.
 
-4. Open any built-in song (for example Twinkle). Back in Settings press **Calibrate keys**. Use
-   your **right index finger** (the pointing finger) for all three steps:
-   1. rest it on a key near the **low end** of the keyboard and press it;
-   2. the same on a key near the **high end** (at least a third of the keyboard away);
-   3. lift that finger about 5 cm straight up and hold still for a moment.
+## Local checks and privacy
 
-   Step 3 measures which way is "up" for the sensor: an Airwave looking down at the keys and
-   a sensor sitting under the hand report heights in opposite directions, so Keylight never
-   assumes either. If the lift is too small or unclear, the calibration is rejected and you
-   start again. Any keyboard the song screen shows can be calibrated this way, including 49 keys
-   and two keyboards played as one; the camera route still covers one 24-key keyboard only.
-5. Play with *Advisory finger coaching* on. A numbered badge appears over the key under
-   each fingertip and the line under the keys says what finger you used.
-6. Press **Export test report** and send the file.
+On Connect, the app checks for com.roli.airwave.service and libtrack_server.
+If macOS shows a process inside Airwave Control's bundled service, Keylight
+counts it as ROLI's service even when the file name is different. Only the two
+service states cross the bridge. If macOS only shows a short name such as
+`(com.roli.airwave)`, the full ROLI service name is unconfirmed. The short
+`(libtrack_server)` still identifies the separate tracking process. Live
+tracking takes priority. A failed check gives no evidence that a service
+stopped. After restarting macOS, check the vendor's driver and background
+permissions in [Login Items & Extensions](https://support.apple.com/guide/mac-help/change-login-items-extensions-settings-mtusr003/mac).
+Check again refreshes the service hints by restarting only Keylight's helper.
+It does not stop or start third-party services. If the problem persists,
+record the service states and the steps needed to recover.
 
-## What your result tells us
+If a connection still fails, Keylight checks the driver and tracking processes
+once for that failure. It can suggest enabling the driver or resolving a
+service conflict. It never changes your Mac's background services.
 
-- **"Device found" with a class (for example `SIR170`) and frames with hands, with only the
-  Airwave attached**: the public Ultraleap runtime can read this Airwave. Per-finger coaching is
-  then possible. A device class and hand frames alone **cannot identify the Airwave if another
-  Ultraleap sensor is attached**, which is why the others must be disconnected (the report
-  states how many devices were reported).
-- **"No tracking device reported"** while the Airwave is plugged in and the service runs: the
-  public Ultraleap runtime does not see it. That leaves driver and service compatibility
-  **unresolved and needing further investigation** (for example whether ROLI's driver or
-  service holds the cameras); it does not prove that no other interface exists.
-- **"Ultraleap tracking software not found"** only says the runtime is missing, not that
-  the Airwave is unsupported: install it and repeat.
-- A device of class `unknown` with a type code is useful too: send the report.
+Export test report checks the known ROLI bundle before the wider, bounded
+search of installed apps. It lists relevant driver extensions,
+matching process names, system install folders and library names. It includes
+the current route, device class, message-size check, count of frames with hands,
+distinct fingertip count, calibration counters, lift direction, right index check
+totals and MIDI port availability. Export excludes account paths, coordinates,
+video, key pitches, device IDs, serials and songs. No automatic transfer occurs.
+The two anchors, optional third measurement and keyboard's MIDI port IDs remain in Keylight
+settings and may be included in the user's own full settings backups. Keylight
+uses the saved measurement only when the port IDs and key count match. If the
+system gives a reconnected piano a new port ID, calibrate again. Earlier saves
+without an identified keyboard also need a new calibration.
 
-## What the "why no camera" lines mean
+During the lift, keep the same finger above the second key. Keylight requires
+four steady readings at least 25 mm above the press and within 35 mm of
+that position in the sensor's X/Z plane. Either direction of Y can mean up.
+This keeps a slide along a tilted keyboard from registering as a lift. If a
+connected helper returns five polling errors in succession, Keylight closes
+its connection and retries. A successful frame breaks the error sequence.
 
-When you press **Export test report**, Keylight also looks (read-only, once, only then) for the usual reasons the tracking service lists no camera. These lines appear in the report, and the Status text on the card then names the most likely fix. They are likely causes, not certainties. Nothing is changed, installed or started.
+The optional middle step requires a lift of at least 25 mm in the measured
+direction between two presses on the named white key. The readings must agree
+within 8 mm along the row and 15 mm in height. A failed or cancelled measurement
+keeps the previous calibration. Retrying the middle key always uses the
+original endpoints.
 
-| Report line | Meaning |
-|---|---|
-| `macOS major version` | used to give the right System Settings path |
-| `Camera driver extensions` | driver extensions whose names mention Ultraleap, Leap, ROLI, Luminary or Airwave: bundle id, version and state in brackets. `[activated enabled]` is on and working. `[activated waiting for user]` is installed but **not switched on**: macOS 15 or later, System Settings > General > Login Items & Extensions > Driver Extensions; macOS 14 or earlier, System Settings > Privacy & Security > Allow. `None found` means the tracking software's camera driver does not seem to be installed: reinstall the tracking software and approve its driver |
-| `Tracking services` (Windows) | services with those names and their state (`RUNNING`, `STOPPED`) |
-| `Tracking-related programs running` | program names only, no arguments or paths. Only one tracking program can use the sensor at a time: if ROLI's own tracking software is listed next to Ultraleap's, quit one |
-| `Installed tracking software` | app and folder names under `/Applications` and `/Library/Application Support` that match, and whether each holds a `libLeapC` library. Home folders are never looked at |
-| `Not available` | that check could not run (command missing or too slow); it never stops the report |
+## Building the private test ZIP
 
-Windows reports services and program names; the extension and install-folder checks are macOS only.
+On an Apple silicon Mac with the project Electron installed and Xcode command line
+tools, run the following from the project root.
 
-## What the report contains
+    npm run package:airwave
 
-Version, platform, connection state, runtime found or not, device class and type code, how many
-devices were reported, the measured lift direction, frame counts, how many fingers were seen, whether calibration is set, whether an
-Airwave-named MIDI input exists. It excludes video, fingertip coordinates, device serial
-numbers and ids, file paths, song titles and progress. Nothing is sent automatically.
+This builds a separate Keylight Airwave Test.app and creates a zip in dist.
+It checks the helper signature and ABI after extracting the archive. It leaves
+the source manifest, the installed app and the Desktop alone. The regular Apple
+silicon Mac packaging path also builds the helper. No Windows helper or mobile
+tracking source is shipped. The helper loads the installed LeapC dynamically.
+No ROLI or Ultraleap library or test implementation belongs in the archive.
 
-## For developers
+1. Explicit local library overrides come first for controlled tests.
+2. The helper tries the service framework inside ROLI Airwave Control, including
+   its normal aliases, numeric releases and single-letter framework versions.
+   The full path reported was
+   `/Applications/ROLI Airwave Control.app/Contents/Helpers/com.roli.airwave.service.app/Contents/Frameworks/LeapC.framework/Versions/7.8.0/LeapC`.
+   Aliases must resolve inside that framework. A separate service can appear
+   connected while returning zero cameras, so ROLI takes priority.
+3. Existing Ultraleap app and system library locations remain fallbacks.
+   Ordinary discovery verifies ownership and permissions before loading a
+   canonical path. The app never asks for an arbitrary path through renderer IPC.
 
-- Helper source: `native/keylight-leap-helper.c`, structure layouts from Ultraleap's
-  Apache-2.0 Unity binding (`LeapC.cs`, every struct `Pack = 1`) in `native/leapc_abi.h`
-  with compile-time size checks. Build: `native/build.sh` (macOS only; a Windows build has
-  not been made).
-- Main process: `renderer/airwave-bridge.cjs` (spawn, validate, bound), `renderer/preload.cjs`.
-- Page: `renderer/leap.js` (tracker, calibration), `renderer/airwave-source.js` (UI, report).
-- Tests: `node scripts/test-leap.js`, `node scripts/test-airwave-native.js`; UI run:
-  `node scripts/qa-airwave-ui.js <folder>`. Their proof level is *native ABI fixture*:
-  the real helper loads `native/fake-leapc.c`, a stand-in library, never Ultraleap's.
-- A plain browser build, with no helper, falls back to the legacy LeapJS WebSocket on
-  `127.0.0.1:6437` (Ultraleap's Apache-2.0 UltraleapTrackingWebSocket); it is covered by
-  protocol-fixture tests only.
+The native client follows the [LeapC connection and polling pattern](https://docs.ultraleap.com/api-reference/tracking-api/leapc-guide/using-leapc.html).
+The 64-bit declarations were compared with [Ultraleap's published Unity binding](https://github.com/ultraleap/UnityPlugin/blob/08ea531c78d70364ae13d3a02467bbcb6404d582/Packages/Tracking/Core/Runtime/Plugins/LeapCSharp/LeapC.cs).
+The five fingertip offsets from the start of a hand are 268, 452, 636, 820 and
+1004 bytes. The build checks each one. The tester's ROLI binary and reader
+were unavailable for direct comparison.
+The legacy browser transport uses the [LeapJS-compatible bridge](https://github.com/ultraleap/UltraleapTrackingWebSocket)
+on loopback. That bridge requires its own setup and is unnecessary for the app.
 
-## How the helper picks the tracking library
+## Repeatable checks
 
-The helper only loads a library from `/Applications` or `/Library` whose file and folders are owned by root or you and are not writable by anyone else (permissions or ACLs), and it re-checks the file right after loading it; a swap in the instant between that last check and the system loader opening the file cannot be fully ruled out.
+    node scripts/test-airwave.js
+    node scripts/test-airwave-walk.js
+    node scripts/test-leap.js
+    node scripts/test-airwave-native.js
+    node scripts/test-pair-midi.js
+    node scripts/qa-airwave-ui.js /path/to/empty-screenshot-folder
+
+The first five run under npm test. The last command needs Electron, Node 22
+or later, and the test library built by `sh native/build.sh --fixture`.
+It drives an isolated desktop app with synthetic MIDI.
+
+The geometry check covers 24, 48, 49, 61, 76 and 88 keys. For each key,
+it simulates a centred press and shifts of 4 mm towards both lower and higher
+notes. It repeats these checks with reversed X, inverted Y and both orders
+of calibration. This verifies the sign and scale for a known input. The
+tester still needs to check low, middle, high and black keys on a real piano.
+
+The paired MIDI check exercises a busy input and lighting output. While
+Retry is visible, connect or remove an unrelated accessory. The picker
+should update without offering either keyboard link for gesture control.
+An input that opens late should play even if the lights are still unavailable.
+
+On 64-bit Linux with a C compiler, leave QA_APP unset. The test copies the app
+into a temporary folder, starts a headless display and creates a test system
+with both a ROLI 7.8.0 framework and a competing Ultraleap library. It checks
+which one the helper finds without an override. The test helper never goes
+into the installed app. Mac ACL, loader and signing checks still need macOS.
+
+On macOS, set QA_APP to the executable inside the extracted app to check
+the packaged helper. On a clean Xcode Cloud worker, the
+manual Keylight Mac Tests workflow also sets KEYLIGHT_QA_EXPECT_AIRWAVE_BUILD=1
+to check the version in the exported report. The test drives visible controls,
+including the welcome screen, Settings and the Songs search. It uses a fresh
+profile and an ephemeral debugging port for each scenario. The missing-software
+case on Mac needs a host without a real tracking runtime. A passing fixture checks data layout,
+two-hand parsing, mirrored projection, timing, advisory feedback and report
+export. It cannot certify hardware support or real-world distances.

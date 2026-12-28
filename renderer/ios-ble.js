@@ -1,7 +1,6 @@
 // Bluetooth keyboards on iOS. The host (ios/Keylight/BleMidiCentral.swift) scans for Bluetooth MIDI keyboards, connects them,
-// hands them to CoreMIDI and reconnects known ones by itself (launch, foreground, keyboard switched off and on). A connected
+// uses a single MIDI owner for each keyboard and reconnects known ones (launch, foreground, keyboard switched off and on). A connected
 // keyboard reaches the page as an ordinary MIDI port (hot-plug event), so nothing here touches MIDI data.
-// Apple's own pairing sheet (CABTMIDICentralViewController) stays as a fallback: requestPairing().
 //
 // API (see .omc/redesign/CONTRACT.md):
 //   bleAvailable() -> boolean                 the iOS host with this bridge
@@ -12,10 +11,9 @@
 //   bleConnect(id) -> Promise<boolean>        true once the keyboard is a MIDI device; false if it did not connect
 //   bleForget(id) -> Promise<void>            disconnect and stop reconnecting it
 //   bleList() -> Promise<{ bluetooth, devices }>
-//   requestPairing() -> Promise<boolean>      Apple's sheet
 //
 // "Connect a Bluetooth keyboard" in Settings dispatches the cancelable window event 'keylight:open-connect'. A connect screen
-// that takes over calls event.preventDefault() (or event.detail.ack()) within 300 ms; otherwise Apple's sheet opens.
+// that takes over calls event.preventDefault() (or event.detail.ack()) within 300 ms; otherwise a recovery message points back to Settings.
 // The renderer ships inside the app, so page and host always come from the same build (no version checks needed).
 import { nativeRequest, onNativeEvent } from './ios-midi.js'
 
@@ -102,24 +100,16 @@ export async function bleList() {
   return { bluetooth, devices }
 }
 
-/** Asks the host to show Apple's pairing sheet. Resolves true when it is on screen. `host` and `notify` are optional
- * (app.js passes its own request function and status line). */
-export function requestPairing(host, notify = () => {}) {
-  const request = host && typeof host.request === 'function' ? host.request : nativeRequest
-  return Promise.resolve().then(() => request('blePair')).then((shown) => {
-    if (shown === false) notify('Close the other sheet first, then try again')
-    return shown !== false
-  }).catch((error) => { notify('Could not open Bluetooth pairing: ' + (error && error.message ? error.message : 'unavailable')); return false })
-}
-
-/** Offers the connect screen ('keylight:open-connect'); Apple's sheet opens if nothing takes it within 300 ms. */
-export function openConnect(host, notify = () => {}, win = globalThis.window) {
-  if (!win || typeof win.dispatchEvent !== 'function' || typeof CustomEvent !== 'function') return requestPairing(host, notify)
+/** Only open Keylight's keyboard picker. A late response must never open another sheet. */
+export async function openConnect(_host, notify = () => {}, win = globalThis.window) {
   let handled = false
-  const event = new CustomEvent('keylight:open-connect', { cancelable: true, detail: { ack: () => { handled = true } } })
-  if (!win.dispatchEvent(event)) handled = true
-  if (handled) return Promise.resolve(true)
-  return new Promise((resolve) => setTimeout(resolve, 300)).then(() => (handled ? true : requestPairing(host, notify)))
+  if (typeof win?.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+    const event = new CustomEvent('keylight:open-connect', { cancelable: true, detail: { ack: () => { handled = true } } })
+    if (!win.dispatchEvent(event)) handled = true
+    if (!handled) await new Promise((resolve) => setTimeout(resolve, 300))
+  }
+  if (!handled) notify('Open Settings and choose Connect a Bluetooth keyboard to scan again.')
+  return handled
 }
 
 /** host: { request(op, args) -> Promise }. Adds a row to Settings and one to the "no keyboard found" hint. */

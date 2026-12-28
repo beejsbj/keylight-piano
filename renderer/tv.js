@@ -212,8 +212,8 @@ function paint(nowMs, pos) {
   const scene = {
     position: pos,
     notes: song.notes,
-    activeNotes: activeNotes(song.notes, pos),
-    upcomingNotes: upcomingNotes(song.notes, pos),
+    activeNotes: activeNotes(song.notes, pos, st.loop),
+    upcomingNotes: upcomingNotes(song.notes, pos, st.loop),
     view: st.view,
     noteLabels: labels,
     windowStart: st.windowStart,

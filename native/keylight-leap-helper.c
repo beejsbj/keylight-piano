@@ -1,11 +1,11 @@
 /* Keylight's Ultraleap-compatible hand tracking helper (experimental).
  *
  * Loads the tester's own, already installed LeapC library at run time (nothing proprietary
- * is linked or shipped), connects to the Ultraleap tracking service and prints one JSON
+ * is linked or shipped), connects to its tracking service and prints one JSON
  * object per line on stdout for Keylight to read. It never requests camera images, never
  * prints device serial numbers, library paths or user names, and exits when its output
- * pipe closes. Whether a ROLI Airwave is visible to that service is exactly what this
- * helper lets a tester find out; nothing here assumes it is.
+ * pipe closes. ROLI's service has its own LeapC framework. Try that before the
+ * independent Ultraleap installation, which may connect but list no Airwave.
  *
  *   keylight-leap-helper            stream until killed
  *   keylight-leap-helper --abi      print the struct sizes this build expects, then exit
@@ -28,10 +28,18 @@
 #define PAUSE_MS(ms) Sleep(ms)
 #else
 #include <dlfcn.h>
+#include <poll.h>
 #include <unistd.h>
 #define LIB_OPEN(p) dlopen((p), RTLD_NOW | RTLD_LOCAL)
 #define LIB_SYM(h, n) dlsym((h), (n))
 #define PAUSE_MS(ms) usleep((ms) * 1000)
+
+/* A silent service may never produce another write. Notice a closed output
+ * pipe even then. A full but connected pipe is not a disconnect. */
+static int reader_gone(void) {
+  struct pollfd out = { STDOUT_FILENO, POLLOUT, 0 };
+  return poll(&out, 1, 0) > 0 && (out.revents & (POLLERR | POLLHUP | POLLNVAL));
+}
 #endif
 
 static void emit_end(void) {
@@ -74,8 +82,13 @@ static void emit_missing(void) { EMIT("{\"t\":\"runtime\",\"state\":\"missing\",
 #include <dirent.h>
 #include <fcntl.h>
 #include <limits.h>
+#if defined(__linux__) && defined(KEYLIGHT_TEST_ROOTS)
+#include <errno.h>
+#include <sys/xattr.h>
+#else
 #include <membership.h>
 #include <sys/acl.h>
+#endif
 #include <sys/stat.h>
 
 /* The two system roots a library may live under. A test build (compiled with
@@ -123,8 +136,23 @@ static int under(const char *p, const char *root) { size_t n = strlen(root); ret
 
 /* An ACL entry that lets anyone but root or this user write, add, delete or change the item. */
 static int acl_ok(const char *path) {
-  acl_t acl = acl_get_file(path, ACL_TYPE_EXTENDED);
-  if (!acl) return 1;                                     /* no ACL */
+#if defined(__linux__) && defined(KEYLIGHT_TEST_ROOTS)
+  /* The Linux fixture accepts only ordinary mode bits, never extended ACLs. */
+  return getxattr(path, "system.posix_acl_access", NULL, 0) < 0 && errno == ENODATA;
+#else
+  /* acl_get_file alone returns NULL both for an absent ACL and on read
+   * errors. Ask Darwin whether the file has an ACL before copying it. */
+  filesec_t sec = filesec_init();
+  if (!sec) return 0;
+  struct stat st;
+  int present = 0;
+  acl_t acl = NULL;
+  int inspected = statx_np(path, &st, sec) == 0 &&
+    filesec_query_property(sec, FILESEC_ACL, &present) == 0 &&
+    (!present || (filesec_get_property(sec, FILESEC_ACL, &acl) == 0 && acl));
+  filesec_free(sec);
+  if (!inspected) return 0;
+  if (!present) return 1;
   static const acl_perm_t writes[] = { ACL_WRITE_DATA, ACL_ADD_FILE, ACL_APPEND_DATA, ACL_ADD_SUBDIRECTORY, ACL_DELETE,
     ACL_DELETE_CHILD, ACL_WRITE_ATTRIBUTES, ACL_WRITE_EXTATTRIBUTES, ACL_WRITE_SECURITY, ACL_CHANGE_OWNER };
   int ok = 1;
@@ -132,9 +160,16 @@ static int acl_ok(const char *path) {
   for (int which = ACL_FIRST_ENTRY; ok && acl_get_entry(acl, which, &e) == 0; which = ACL_NEXT_ENTRY) {
     acl_tag_t tag;
     acl_permset_t perms;
-    if (acl_get_tag_type(e, &tag) != 0 || tag != ACL_EXTENDED_ALLOW || acl_get_permset(e, &perms) != 0) continue;
+    if (acl_get_tag_type(e, &tag) != 0) { ok = 0; break; }
+    if (tag == ACL_EXTENDED_DENY) continue;
+    if (tag != ACL_EXTENDED_ALLOW || acl_get_permset(e, &perms) != 0) { ok = 0; break; }
     int writes_any = 0;
-    for (size_t i = 0; i < sizeof writes / sizeof writes[0]; i++) if (acl_get_perm_np(perms, writes[i]) == 1) writes_any = 1;
+    for (size_t i = 0; i < sizeof writes / sizeof writes[0]; i++) {
+      int permission = acl_get_perm_np(perms, writes[i]);
+      if (permission < 0) { ok = 0; break; }
+      if (permission) writes_any = 1;
+    }
+    if (!ok) break;
     if (!writes_any) continue;
     guid_t *who = (guid_t *)acl_get_qualifier(e);
     uid_t id = 0;
@@ -144,6 +179,7 @@ static int acl_ok(const char *path) {
   }
   acl_free(acl);
   return ok;
+#endif
 }
 static int item_ok(const char *path, const struct stat *st) { return owner_ok(st) && acl_ok(path); }
 
@@ -177,13 +213,15 @@ static int vet(const char *path, char *canon, struct stat *out) {
  * changed in between is unloaded and reported. A swap in the instant between the last check
  * and dyld's own open of the path cannot be closed from user space; the helper has no
  * special privileges, which is why this is a narrowed, not an eliminated, window. */
-static int try_file(const char *label, const char *path, const char *name) {
+static int try_file_under(const char *label, const char *path, const char *name, const char *framework) {
   char canon[PATH_MAX], again[PATH_MAX];
   struct stat st, now, fst;
   int v = vet(path, canon, &st);
   if (v == 0 || g_attempts >= MAX_ATTEMPTS) return 0;   /* only real files use up an attempt */
   g_attempts++;
-  if (v < 0) { note("untrusted", NULL, name); return 0; }
+  if (v < 0 || (framework && (!under(canon, framework) || !has_suffix(canon, "/LeapC")))) {
+    note("untrusted", NULL, name); return 0;
+  }
   int fd = open(canon, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
   if (fd < 0 || fstat(fd, &fst) != 0 || !S_ISREG(fst.st_mode) || fst.st_dev != st.st_dev || fst.st_ino != st.st_ino || !owner_ok(&fst)) {
     if (fd >= 0) close(fd);
@@ -196,6 +234,68 @@ static int try_file(const char *label, const char *path, const char *name) {
   if (h && !same) { dlclose(h); note("untrusted", NULL, "changed"); return 0; }
   if (h) { g_lib = h; g_label = label; return 1; }
   note("unloadable", NULL, name);                        /* there and trusted, but would not load */
+  return 0;
+}
+static int try_file(const char *label, const char *path, const char *name) {
+  return try_file_under(label, path, name, NULL);
+}
+
+/* ROLI Airwave Control 1.4.1 ships a bare LeapC binary, including on installs
+ * without the usual framework links. Only inspect this service's framework.
+ * Do not turn arbitrary files named LeapC elsewhere into load candidates. */
+static int version_name(const char *s) {
+  if (!name_ok(s) || s[0] == '.') return 0;
+  if (s[0] >= 'A' && s[0] <= 'Z' && !s[1]) return 1;    /* framework major version */
+  for (; *s; s++) {
+    if (*s == '.' && s[1] && s[1] != '.') continue;
+    if (*s < '0' || *s > '9') return 0;
+  }
+  return 1;
+}
+static int newer_version(const void *va, const void *vb) {
+  const char *a = va, *b = vb;
+  /* The installed framework links already had first choice. If absent,
+   * prefer numbered LeapC releases, then Apple's lettered versions. */
+  if (*a >= 'A' || *b >= 'A') {
+    if (*a < 'A') return -1;
+    if (*b < 'A') return 1;
+    return *b - *a;
+  }
+  while (*a && *b) {
+    char *end_a, *end_b;
+    unsigned long x = strtoul(a, &end_a, 10), y = strtoul(b, &end_b, 10);
+    if (x != y) return x > y ? -1 : 1;
+    a = *end_a ? end_a + 1 : end_a;
+    b = *end_b ? end_b + 1 : end_b;
+  }
+  return (*b != 0) - (*a != 0);
+}
+
+static int search_airwave(void) {
+  const char *sub = "ROLI Airwave Control.app/Contents/Helpers/com.roli.airwave.service.app/Contents/Frameworks/LeapC.framework";
+  char base[PATH_MAX], path[PATH_MAX];
+  int len = snprintf(base, sizeof base, "%s/%s", g_root_apps, sub);
+  if (len < 0 || len >= (int)sizeof base) return 0;
+  if (len < NOTE_MAX && g_ndirs < MAX_DIRS) memcpy(g_dirs[g_ndirs++], base, (size_t)len + 1);
+  static const char *const files[] = { "LeapC", "Versions/Current/LeapC" };
+  for (int i = 0; i < 2; i++) {
+    if (snprintf(path, sizeof path, "%s/%s", base, files[i]) < (int)sizeof path &&
+        try_file_under("roli-airwave", path, "LeapC", base)) return 1;
+  }
+  if (snprintf(path, sizeof path, "%s/Versions", base) >= (int)sizeof path) return 0;
+  DIR *d = opendir(path);
+  if (!d) return 0;
+  char versions[12][NAME_MAX_LEN + 1];
+  struct dirent *e;
+  int count = 0;
+  for (int i = 0; i < 64 && count < 12 && (e = readdir(d)) != NULL; i++)
+    if (version_name(e->d_name)) strcpy(versions[count++], e->d_name);
+  closedir(d);
+  qsort(versions, (size_t)count, sizeof versions[0], newer_version);
+  for (int i = 0; i < count; i++) {
+    if (snprintf(path, sizeof path, "%s/Versions/%s/LeapC", base, versions[i]) < (int)sizeof path &&
+        try_file_under("roli-airwave", path, "LeapC", base)) return 1;
+  }
   return 0;
 }
 
@@ -240,6 +340,7 @@ static int in_dir(const char *label, const char *fmt, const char *root, const ch
 static int load_runtime(void) {
   init_roots();
   if (try_override("KEYLIGHT_LEAPC_PATH") || try_override("KEYLIGHT_LEAPC")) return 1;
+  if (search_airwave()) return 1;
   /* the known install locations first */
   if (in_dir("service-app", "%s/%s", g_root_apps, "Ultraleap Hand Tracking Service.app/Contents/LeapSDK/lib")) return 1;
   static const char *const tracking[] = { "Contents/LeapSDK/lib", "Contents/Frameworks", "Contents/Resources" };
@@ -367,6 +468,10 @@ int main(int argc, char **argv) {
     memset(&msg, 0, sizeof msg);
     msg.size = sizeof msg;
     rs = poll(conn, 100, &msg);
+#ifndef _WIN32
+    /* Frames already check for a closed reader in emit_end. */
+    if ((rs != LEAP_RS_SUCCESS || msg.type != LEAP_EVT_TRACKING || !msg.eventStructPtr) && reader_gone()) return 0;
+#endif
     if (rs == LEAP_RS_TIMEOUT) {
       if (!service_up && ++quiet_polls >= 20 && conn_info) {   /* about 2 s without a connection event */
         LEAP_CONNECTION_INFO info = { sizeof info, 0 };

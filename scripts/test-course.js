@@ -557,6 +557,7 @@ async function testHomeExperience(app) {
   }
   const beginner = surface()
   assert.match(beginner.host.innerHTML, /Already play a little\?/)
+  assert.match(beginner.host.innerHTML, /data-act="place-skip">Skip test</)
   beginner.click('place-skip')
   assert.doesNotMatch(surface(beginner.stored).host.innerHTML, /Already play a little\?/)
 

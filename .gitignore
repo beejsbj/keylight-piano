@@ -22,3 +22,6 @@ native/build/
 *.ckpt
 *.onnx
 tools/music2midi/.cache/
+
+# Written by the website build
+worker/media-sizes.json

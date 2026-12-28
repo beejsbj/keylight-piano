@@ -70,6 +70,7 @@ async function main() {
     const own = [], global = []
     access.onerror = (error, source) => global.push([error.message, source])
     globalThis.__failSends = true
+    await assert.rejects(dual.sendConfirmed([0x90, 60, 1]), /queue full/, 'the light probe hears a rejected native send')
     dual.send([0xf0, 1, 0xf7], undefined, (error) => own.push(error.message))
     dual.send([0xf0, 2, 0xf7])
     await new Promise((r) => setTimeout(r, 20))

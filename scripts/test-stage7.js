@@ -4,6 +4,33 @@ const path = require('node:path')
 const { pathToFileURL } = require('node:url')
 const url = (f) => pathToFileURL(path.join(__dirname, '..', 'renderer', f)).href
 
+function testStatusInSearch(mountSettingsSearch) {
+  const row = (role) => ({
+    getAttribute: (name) => name === 'role' ? role : null,
+    classList: { toggle(name, on) { if (name === 's-off') this.off = on } }
+  })
+  const intro = row(null), instructions = row('status')
+  const card = { ...row(null), textContent: 'Airwave', dataset: { kw: 'LeapC' },
+    matches: () => false, querySelector: () => ({ textContent: 'Airwave' }),
+    querySelectorAll: (selector) => selector === ':scope > p.cam-help' ? [intro, instructions] : [] }
+  card.classList.contains = () => false
+  const elements = {
+    settingsSearch: { addEventListener() {} }, 'screen-settings': { querySelectorAll: () => [card] }
+  }
+  const { filter } = mountSettingsSearch({
+    getElementById: (id) => elements[id], documentElement: { classList: { contains: () => true } }
+  })
+  for (const q of ['Airwave', 'leapc']) {
+    filter(q)
+    assert.ok(!card.classList.off && intro.classList.off, 'the matched card stays visible without static footers')
+    assert.ok(!instructions.classList.off, 'keep connection guidance and calibration prompts visible')
+  }
+  filter('volume')
+  assert.ok(card.classList.off, 'an unrelated search hides the whole card')
+  filter('')
+  assert.ok(!card.classList.off && !intro.classList.off && !instructions.classList.off)
+}
+
 function testTVSearch(mountSettingsSearch) {
   const element = (textContent = '', classes = []) => {
     const flags = new Set(classes)
@@ -65,6 +92,7 @@ async function main() {
   assert.deepEqual(matchUnits(units, ' VOL '), [false, true, false], 'case and spaces are ignored')
   assert.deepEqual(matchUnits(units, ''), [true, true, true])
   testTVSearch(mountSettingsSearch)
+  testStatusInSearch(mountSettingsSearch)
 
   const { haptic, hapticSequence, HAPTIC_KINDS } = await import(url('haptics.js'))
   assert.equal(HAPTIC_KINDS.length, 8)

@@ -17,10 +17,12 @@
 // of the two), or to cancel. A song the backup holds without its recording keeps the recording already on this device.
 import { checkNotes, MAX_NOTES, MAX_SECONDS, MIN_DUR } from './editor-model.js'
 import { DIFFICULTIES } from './arranger.js'
-import { cleanCoverModelDifficulty, clipSongText, isSafeCover } from './importer.js'
-import { MAX_LYRIC_ITEMS, MAX_LYRIC_TEXT } from './lyrics-model.js'
+import { MAX_PARTS, PART_ROLES } from './song-parts.js'
+import { cleanCoverModelDifficulty, clipSongText, isSafeCover, songWriteRevision } from './importer.js'
+import { MAX_LYRIC_ITEMS, MAX_PLAIN_TEXT, MAX_SYNCED_LINES, validSyncedLine, lyricTextLimit, importedLyrics } from './lyrics-model.js'
 import { isNum, plain, validStoredValue } from './storage-validation.js'
 import { capContexts } from './practice-bests.js'
+import { parseStats } from './practice/registry.js'
 
 export const MAGIC = 'KEYLIGHT-BACKUP\n'
 export const VERSION = 1
@@ -77,6 +79,12 @@ function parts(v, what) {
     return out
   })
 }
+// which part each hand plays (song-parts.js); saveImported drops a choice that does not fit the notes
+function partRoles(v, what) {
+  if (v == null) return null
+  if (!Array.isArray(v) || v.length > MAX_PARTS || !v.every((r) => PART_ROLES.includes(r))) fail(`${what}: the choice of parts is not valid`)
+  return v.slice()
+}
 function score(v, what) {
   if (v == null) return null
   if (!plain(v) || typeof v.xml !== 'string' || v.xml.length > LIMIT.xml || !Array.isArray(v.tempo) || v.tempo.length > LIMIT.list) fail(`${what}: the sheet music is not valid`)
@@ -88,13 +96,13 @@ function score(v, what) {
 }
 function lyrics(v, what) {
   if (v == null) return null
-  if (plain(v) && Array.isArray(v.synced) && v.synced.length <= LIMIT.list) {
+  if (plain(v) && Array.isArray(v.synced) && v.synced.length <= MAX_SYNCED_LINES) {
     return { synced: v.synced.map((l) => {
-      if (!plain(l) || !isNum(l.t) || l.t < 0 || typeof l.text !== 'string' || l.text.length > 1000) fail(`${what}: a lyric line is not valid`)
+      if (!plain(l) || !validSyncedLine(l)) fail(`${what}: a lyric line is not valid`)
       return { t: l.t, text: l.text }
     }) }
   }
-  if (plain(v) && typeof v.plain === 'string' && v.plain.length <= 200000) return { plain: v.plain }
+  if (plain(v) && typeof v.plain === 'string' && v.plain.length <= MAX_PLAIN_TEXT) return { plain: v.plain }
   return fail(`${what}: the lyrics are not valid`)
 }
 
@@ -135,7 +143,7 @@ function lyricWords(v, what) {
   if (!Array.isArray(v) || v.length > MAX_LYRIC_ITEMS) fail(`${what}: the lyric words are not valid`)
   const out = v.map((item, i) => {
     if (!plain(item) || !isNum(item.t) || item.t < 0 || item.t > MAX_SECONDS) fail(`${what}: lyric word ${i + 1} has no valid time`)
-    if (typeof item.text !== 'string' || !item.text || item.text.length > MAX_LYRIC_TEXT) fail(`${what}: lyric word ${i + 1} has no valid text`)
+    if (typeof item.text !== 'string' || !item.text || item.text.length > lyricTextLimit(item)) fail(`${what}: lyric word ${i + 1} has no valid text`)
     const clean = { t: item.t, text: item.text }
     for (const flag of ['cont', 'nl', 'line']) {
       if (item[flag] == null) continue
@@ -172,7 +180,7 @@ function readSong(s, i, audioAt) {
     artist: str(s.artist, LIMIT.text, what + ': the artist'),
     album: str(s.album, LIMIT.text, what + ': the album'),
     notes: notes.notes, duration: s.duration, tempo: s.tempo,
-    timeSignature: timeSignature(s.timeSignature, what), parts: parts(s.parts, what),
+    timeSignature: timeSignature(s.timeSignature, what), parts: parts(s.parts, what), partRoles: partRoles(s.partRoles, what),
     bars: s.bars == null ? null : numbers(s.bars, what + ': bars', { min: 0 }),
     score: score(s.score, what), grid: grid(s.grid, what),
     coverRaw: raw, coverArrangement: arrangement && raw ? arrangement : null,     // an arrangement means nothing without the notes it arranges
@@ -223,6 +231,8 @@ const stamp = (d) => `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate(
 // What goes in a backup: every song (its recording too when withRecordings), the lumi.* entries, and the
 // finished manifest. Nothing is copied: `blobs` are the stored recordings, `size` is the file's final size.
 function assemble({ songs, storage, now }, withRecordings) {
+  if (songs.length > LIMIT.songs) fail('A backup can hold at most 5,000 songs. No backup was written.')
+  const ids = new Set()
   const entries = [], blobs = [], skipped = []
   let offset = 0, recordingsLeftOut = 0
   for (const rec of songs) {
@@ -230,7 +240,10 @@ function assemble({ songs, storage, now }, withRecordings) {
     try {
       // text a file's own metadata filled in (a long MIDI track name) is cut to length first: the importer accepted it, so
       // it must not make the song impossible to back up (restore validation below stays strict)
-      const song = readSong({ ...clipSongText(rec), audio: null }, entries.length, () => null)
+      // Older versions accepted overlong lines in tags and derived lyrics.
+      // Split those losslessly on export. Invalid metadata must still fail validation.
+      const normalized = importedLyrics(rec?.lyrics) ?? rec?.lyrics
+      const song = readSong({ ...clipSongText(rec), lyrics: normalized, audio: null }, entries.length, () => null)
       entry = { ...song, audio: null }
     } catch (e) {
       if (!(e instanceof BackupError)) throw e
@@ -246,6 +259,8 @@ function assemble({ songs, storage, now }, withRecordings) {
         blobs.push(rec.audio)
       }
     }
+    if (ids.has(entry.id)) fail(`The library holds song ${entry.id} twice. No backup was written.`)
+    ids.add(entry.id)
     entries.push(entry)
   }
   // an entry the restore would refuse is left out and named, never dropped quietly
@@ -350,7 +365,7 @@ export const RESTORE_CANCEL = 'cancel'
 const RESERVED = ['__proto__', 'constructor', 'prototype']
 const stable = (v) => JSON.stringify(v, (_k, x) => (plain(x) ? Object.fromEntries(Object.keys(x).sort().map((key) => [key, x[key]])) : x))
 const parse = (raw) => { try { return { value: JSON.parse(raw) } } catch { return null } }
-const SAME_FIELDS = ['title', 'artist', 'album', 'notes', 'duration', 'tempo', 'timeSignature', 'parts', 'bars', 'score', 'grid', 'coverRaw',
+const SAME_FIELDS = ['title', 'artist', 'album', 'notes', 'duration', 'tempo', 'timeSignature', 'parts', 'partRoles', 'bars', 'score', 'grid', 'coverRaw',
   'coverArrangement', 'coverModelDifficulty', 'cover', 'lyrics', 'lyricsFromFile', 'lyricWords', 'source']
 const songShape = (song) => stable(SAME_FIELDS.map((field) => song[field] ?? null))
 // a stored song brought into the shape a backup holds (null: it would not pass, so it counts as different)
@@ -366,6 +381,41 @@ const sameValue = (a, b) => {
   return !!x && !!y && stable(x.value) === stable(y.value)
 }
 const hasRecording = (record) => !!record && record.audio instanceof Blob
+// Compare the actual bytes with bounded memory. Equal size, type or filename
+// cannot distinguish two takes of the same piece. A failed read is a conflict.
+async function recordingsEqual(a, b) {
+  if (a === b) return true
+  if (a.size !== b.size) return false
+  const chunk = 1024 * 1024
+  try {
+    for (let i = 0; i < a.size; i += chunk) {
+      const end = Math.min(i + chunk, a.size)
+      const [x, y] = await Promise.all([a, b].map(async (blob) => new Uint8Array(await blob.slice(i, end).arrayBuffer())))
+      if (x.length !== end - i || y.length !== x.length) return false
+      for (let j = 0; j < x.length; j++) if (x[j] !== y[j]) return false
+    }
+    return true
+  } catch { return false }
+}
+async function matchedRecordings(plan, existing) {
+  const byId = new Map(existing.filter(hasRecording).map((song) => [song.id, song.audio]))
+  const matches = new Set()
+  for (const song of plan.songs) {
+    const audio = byId.get(song.id)
+    if (audio && hasRecording(song) && await recordingsEqual(audio, song.audio)) matches.add(song.id)
+  }
+  return matches
+}
+// Direct, synchronous previews cannot read Blob bytes. Unless the two references
+// are identical, conservatively show a conflict until the async restore compares them.
+function recordingsDiffer(song, old, matches) {
+  return hasRecording(song) && hasRecording(old) && song.audio !== old.audio && !matches?.has(song.id)
+}
+function sameSong(song, old, matches) {
+  if (recordingsDiffer(song, old, matches)) return false
+  const current = backupShape(old)
+  return current && songShape(current) === songShape(song)
+}
 const isoDay = (ms) => { const d = new Date(ms); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}` }
 
 // Is there practice on this device from after the backup was made? (days played and recent songs)
@@ -382,7 +432,7 @@ function practisedSince(storage, created) {
 //   different content; same: how many have the same content; audioKept: songs whose recording on this device is kept because the backup
 //   has none; storageChanged: lumi.* keys here whose value differs; storageAdded: keys that are not here; progressNewer: practice on this
 //   device after the backup was made; conflicts: replaced + changed entries, the number the choice matters for.
-export function planRestore(plan, existingSongs = [], storage = null) {
+export function planRestore(plan, existingSongs = [], storage = null, matches = null) {
   const byId = new Map()
   for (const record of existingSongs) if (record && typeof record.id === 'string') byId.set(record.id, record)
   const created = Date.parse(plan.created)
@@ -393,9 +443,9 @@ export function planRestore(plan, existingSongs = [], storage = null) {
     if (!old) { added.push({ id: song.id, title: song.title }); continue }
     const keepsAudio = song.audio == null && hasRecording(old)
     if (keepsAudio) audioKept++
-    const current = backupShape(old)
-    if (current && songShape(current) === songShape(song)) { same++; continue }
-    replaced.push({ id: song.id, title: song.title, keepsAudio, localNewer: isNum(old.edited) && old.edited > created })
+    if (sameSong(song, old, matches)) { same++; continue }
+    replaced.push({ id: song.id, title: song.title, keepsAudio, localNewer: isNum(old.edited) && old.edited > created,
+      ...(recordingsDiffer(song, old, matches) ? { recordingChanged: true } : {}) })
   }
   const storageChanged = [], storageAdded = []
   if (storage) {
@@ -484,6 +534,13 @@ function mergeStored(key, a, b) {
   // the merged map keeps the best 12 contexts (highest accuracy, then newest) so the restore's own size check still accepts it
   if (key.startsWith('lumi.bestctx.')) { const merged = dict(a, b, mergeContext); return merged === undefined ? undefined : capContexts(merged) }
   if (key === 'lumi.course') return mergeCourse(a, b)
+  if (key === 'lumi.practice' && a?.v === 1 && b?.v === 1) {
+    const items = dict(parseStats(a).items, parseStats(b).items, (x, y) => ({
+      ...(x.lastAt >= y.lastAt ? x : y), plays: Math.max(x.plays, y.plays),
+      best: dict(x.best, y.best, Math.max)
+    }))
+    return { v: 1, items }
+  }
   if (key.startsWith('lumi.guided.progress.')) return dict(a, b, (sa, sb) => dict(sa, sb, mergeStep))
   return undefined
 }
@@ -500,17 +557,17 @@ export function mergedStorageValue(key, localRaw, backupRaw) {
   return sameValue(localRaw, text) ? null : text
 }
 
+const SONG_KEY = /^(lumi\.[\w.-]+\.imported:)([A-Za-z0-9_-]+)(\.parts-v1\.[0-9a-f]{8}|\.cover-v1\.[\w-]+\.\d+-\d+)?$/
 // Everything a restore would write, worked out before anything is written.
-function planWrites(plan, existing, storage, choice, now) {
+function planWrites(plan, existing, storage, choice, now, matches) {
   const byId = new Map(existing.map((record) => [record.id, record]))
   const taken = new Set([...byId.keys(), ...plan.songs.map((song) => song.id)])
-  const songs = []
+  const songs = [], copied = new Map()       // copied: the id a song has in the backup -> the id of its copy
   for (const song of plan.songs) {
     const old = byId.get(song.id)
     if (choice === RESTORE_KEEP_BOTH) {
-      const current = old && backupShape(old)
       if (!old) songs.push(song)
-      else if (current && songShape(current) === songShape(song)) {      // already here: no second copy, but a recording this device lacks is added
+      else if (sameSong(song, old, matches)) {      // already here: no second copy, but a recording this device lacks is added
         if (!hasRecording(old) && hasRecording(song)) songs.push({ ...old, audio: song.audio })
         continue
       }
@@ -518,12 +575,20 @@ function planWrites(plan, existing, storage, choice, now) {
         const id = copySongId(song.id, taken, now)
         taken.add(id)
         songs.push({ ...song, id, title: copyTitle(song.title) })
+        copied.set(song.id, id)
       }
     } else songs.push(song.audio == null && hasRecording(old) ? { ...song, audio: old.audio } : song)   // the recording on this device stays
   }
   const values = new Map()
   for (const [key, value] of Object.entries(plan.storage)) {
     if (choice !== RESTORE_KEEP_BOTH) { values.set(key, value); continue }
+    // Keep setups and arrangement scores with the score they describe. Plain
+    // whole-song scores still merge by the better result on the original.
+    const [, start, id, suffix] = SONG_KEY.exec(key) || []
+    if (copied.has(id) && (suffix || start === 'lumi.bookmarks.imported:' || start.startsWith('lumi.guided.'))) {
+      values.set(start + copied.get(id) + (suffix || ''), value)
+      continue
+    }
     const merged = mergedStorageValue(key, storage.getItem(key), value)
     if (merged !== null) values.set(key, merged)
   }
@@ -531,7 +596,7 @@ function planWrites(plan, existing, storage, choice, now) {
 }
 
 // restoreBackup(file, { saveSongs, storage, listSongs?, choose?, confirm? }) -> { restored, songs, keys }
-//   saveSongs(songs): saves every song in one transaction, all or none (a rejection means none were saved).
+//   saveSongs(songs, checkCurrent): validates the snapshot inside one transaction, then saves every song or none.
 //   listSongs(): the songs saved here now (importer.js listImported), so a song with the same id can be compared, kept, or given the
 //     recording it already has. Without it nothing here counts as saved.
 //   choose(summary, plan): RESTORE_REPLACE, RESTORE_KEEP_BOTH or RESTORE_CANCEL (summary: planRestore's; plan: readBackup's).
@@ -547,19 +612,52 @@ export async function restoreBackup(file, options) {
   try { return await applyBackup(file, options) } finally { restoring-- }
 }
 
+// A conflict-free preview offers a single Restore button. A save that finishes
+// while the question is open must not turn that into an unseen replacement.
+const changedDuringRestore = () => fail('Your songs or progress changed while the backup was open. Open the backup again to review the changes.')
+async function checkReplacements(songs, preview, local) {
+  const before = new Map(preview.map((record) => [record.id, record]))
+  const after = new Map(local.map((record) => [record.id, record]))
+  for (const song of songs) {
+    const a = before.get(song.id), b = after.get(song.id)
+    if (a === b) continue
+    if (!a || !b || a.edited !== b.edited || songShape(a) !== songShape(b)) changedDuringRestore()
+    // Progress-only backups keep the latest local audio by design.
+    if (hasRecording(song) && (hasRecording(a) !== hasRecording(b) ||
+        (hasRecording(a) && !await recordingsEqual(a.audio, b.audio)))) changedDuringRestore()
+  }
+}
+
 async function applyBackup(file, { saveSongs, storage, confirm, choose, listSongs, now = Date.now() }) {
   const plan = await readBackup(file)
   const listed = async () => (listSongs ? await listSongs() : [])
-  const summary = planRestore(plan, await listed(), storage)
+  const preview = await listed()
+  const summary = planRestore(plan, preview, storage, await matchedRecordings(plan, preview))
+  const shown = new Map(Object.keys(plan.storage).map((key) => [key, storage.getItem(key)]))
   let choice = choose ? await choose(summary, plan) : await confirm(plan, summary)
   if (choice === true) choice = RESTORE_REPLACE
   if (choice !== RESTORE_REPLACE && choice !== RESTORE_KEEP_BOTH) return { restored: false, songs: 0, keys: 0 }
   // the songs here are read again after the question: the answer can take a while, and a recording must be the one stored now
-  const { songs, values } = planWrites(plan, await listed(), storage, choice, now)
+  const revision = songWriteRevision()
+  const checkCurrent = () => { if (songWriteRevision() !== revision) changedDuringRestore() }
+  const local = await listed()
+  const matches = choice === RESTORE_KEEP_BOTH ? await matchedRecordings(plan, local) : null
+  if (choice === RESTORE_REPLACE) {
+    await checkReplacements(plan.songs, preview, local)
+    for (const [key, value] of shown) {
+      const current = storage.getItem(key)
+      if (current !== value && !sameValue(current, plan.storage[key])) changedDuringRestore()
+    }
+  }
+  const { songs, values } = planWrites(plan, local, storage, choice, now, matches)
+  if (plan.songs.length) checkCurrent()
   const written = new Map()       // key -> its value before the restore (null: there was none)
   const putBack = () => {
-    for (const key of written.keys()) storage.removeItem(key)
-    for (const [key, value] of written) if (value !== null) storage.setItem(key, value)
+    // A newer save may have landed during the asynchronous song transaction.
+    // Free space before restoring the previous values, even at full quota.
+    const ours = [...written].filter(([key]) => storage.getItem(key) === values.get(key))
+    for (const [key] of ours) storage.removeItem(key)
+    for (const [key, value] of ours) if (value !== null) storage.setItem(key, value)
   }
   try {
     for (const [key, value] of values) {
@@ -567,7 +665,7 @@ async function applyBackup(file, { saveSongs, storage, confirm, choose, listSong
       storage.setItem(key, value)
       written.set(key, old)
     }
-    if (songs.length) await saveSongs(songs)
+    if (songs.length) await saveSongs(songs, checkCurrent)
   } catch (e) {
     try { putBack() } catch (rollbackError) {
       if (!(rollbackError instanceof Error)) throw rollbackError

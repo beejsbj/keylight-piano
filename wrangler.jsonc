@@ -2,7 +2,14 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "keylight",
   "compatibility_date": "2026-11-10",
-  "assets": { "directory": "./site-next" },
+  // The Worker only handles .mp4 and .m4a media so Safari gets 206 byte ranges; everything else is a plain asset.
+  "main": "./worker/range.js",
+  "build": { "command": "node scripts/media-sizes.js" },
+  "assets": {
+    "directory": "./site-next",
+    "binding": "ASSETS",
+    "run_worker_first": ["/video/*.mp4", "/audio/*.m4a"]
+  },
   "routes": [
     { "pattern": "keylightpiano.app", "custom_domain": true },
     { "pattern": "www.keylightpiano.app", "custom_domain": true }

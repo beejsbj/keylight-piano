@@ -215,7 +215,7 @@ async function main() {
     assert.equal(r.tv.song.notes.length, phone.notes.length)
     r.tv.song.notes.forEach((n, i) => {
       assert.deepEqual([n.pitch, n.hand], [phone.notes[i][0], phone.notes[i][3] === 0 ? 'left' : 'right'])
-      assert.ok(Math.abs(n.start - phone.notes[i][1]) < 1e-9, 'start, as the phone rounds it')
+      assert.equal(n.start, r.player.speedNotes[i].start, 'start, with every digit the phone has')
     })
     assert.equal(r.tv.song.duration, 4)
   })
@@ -565,7 +565,8 @@ async function main() {
     assert.equal(r.tv.state.loopWaitAt, 1)
   })
 
-  check('a Wait group on or just beyond B blocks a predicted wrap', () => {
+  // the loop goes round before a note on B is due, so neither the player nor the TV stops for it (it could never be left by playing the loop)
+  check('a Wait group on or just beyond B is not waited for, on the phone or the TV', () => {
     for (const b of [1, 0.995]) {
       const r = rig()
       connect(r)
@@ -574,9 +575,12 @@ async function main() {
       r.player.seek(0.96)
       r.player.play()
       flush(r)
-      assert.equal(r.tv.state.waitAt, 1)
+      assert.equal(r.tv.state.waitAt, null)
       assert.equal(r.tv.state.loopWaitAt, null)
-      assert.equal(T.frameClock(r.tv.state, r.wall()).iteration, 0)
+      runUntil(r, 0.3)
+      assert.equal(r.player.waiting, false)
+      assert.ok(r.player.loopIteration >= 1)
+      assert.equal(T.frameClock(r.tv.state, r.wall()).iteration >= 1, true)
     }
   })
 

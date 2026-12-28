@@ -4,11 +4,53 @@ import { assignFingering } from './fingering.js'
 
 const SONG_EXT = /\.(mid|midi|xml|musicxml|mxl)$/i
 
+// Only the latest selection may start a player. Aborting fetch saves work,
+// but cached reads, file parsing and IndexedDB may still finish after Back.
+export function createSongRequests(retry, failed) {
+  let pending = null
+  function cancel() {
+    const previous = pending
+    pending = null
+    previous?.abort()
+  }
+  async function open(kind, read, start) {
+    cancel()
+    const request = new AbortController()
+    const { signal } = request
+    pending = request
+    try {
+      while (!signal.aborted) {
+        let value
+        try { value = await read(signal) }
+        catch (error) {
+          if (signal.aborted || !await retry(kind, error, signal)) return false
+          continue
+        }
+        if (signal.aborted) return false
+        // Starting the player changes screens. That navigation must not
+        // cancel this successful read or cause start() to run twice.
+        pending = null
+        return (await start(value)) !== false
+      }
+      return false
+    } catch (error) {
+      // The player may already have changed state. Never retry a partially
+      // committed launch automatically, or leave its rejection unhandled.
+      if (!failed) throw error
+      if (!signal.aborted) failed(kind, error)
+      return false
+    } finally {
+      if (pending === request) pending = null
+    }
+  }
+  return { open, cancel }
+}
+
 // Parse a MIDI, MusicXML or compressed MusicXML file (anything with .name and
-// .arrayBuffer(), or a MusicXML .name with .text()).
-export async function parseSongFile(file) {
+// .arrayBuffer(), or a MusicXML .name with .text()). opts go to the MIDI parser.
+export async function parseSongFile(file, opts) {
   const name = file.name || 'song'
-  if (!/\.(xml|musicxml|mxl)$/i.test(name)) return parseMidi(await file.arrayBuffer())
+  if (!/\.(xml|musicxml|mxl)$/i.test(name)) return parseMidi(await file.arrayBuffer(), opts)
   if (!file.arrayBuffer) return parseMusicXml(await file.text())
   const bytes = new Uint8Array(await file.arrayBuffer())
   // the bytes decide, not the name: a zip is compressed MusicXML, XML text is plain
@@ -29,8 +71,11 @@ export function decodeText(bytes) {
 }
 
 // Normalise any supported file into the player's song model.
-export async function loadSongFile(file) {
-  return normalise(file.name || 'song', await parseSongFile(file))
+export async function loadSongFile(file, opts) {
+  const parsed = await parseSongFile(file, opts)
+  const song = normalise(file.name || 'song', parsed)
+  if (parsed.ticks) song.ticks = parsed.ticks     // only when asked for: a built-in MIDI file gets its sheet music from them
+  return song
 }
 
 // where a note came from in the file (MIDI track / channel / program, score part)
@@ -74,5 +119,6 @@ export function noteGroups(notes) {
     if (!map.has(key)) map.set(key, [])
     map.get(key).push(n)
   }
-  return [...map.entries()].map(([time, ns]) => ({ time, notes: ns })).sort((a, b) => a.time - b.time)
+  // the group's time is its first note's, with every digit: a rounded one would fall on the wrong side of a loop's end or a seek
+  return [...map.values()].map((ns) => ({ time: Math.min(...ns.map((n) => n.start)), notes: ns })).sort((a, b) => a.time - b.time)
 }

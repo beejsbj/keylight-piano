@@ -10,22 +10,75 @@
 
 export const MAX_LYRIC_ITEMS = 20000
 export const MAX_LYRIC_TEXT = 300
-const MAX_SECONDS = 4 * 60 * 60
+// Synced lines in LRC, tags and backups have a separate limit from individual syllables.
+export const MAX_SYNCED_LINES = 100000
+export const MAX_SYNCED_TEXT = 1000
+export const MAX_PLAIN_TEXT = 200000
+export const MAX_LYRIC_SECONDS = 4 * 60 * 60
+export const lyricTextLimit = item => item.line === true ? MAX_SYNCED_TEXT : MAX_LYRIC_TEXT
+export const validSyncedLine = (line) => !!line && Number.isFinite(line.t) && line.t >= 0 &&
+  typeof line.text === 'string' && line.text.length <= MAX_SYNCED_TEXT
+
+// Optional audio metadata can contain a whole paragraph at one timestamp.
+// Preserve the text and timestamp across chunks without relaxing the limits
+// on an LRC file the player chose explicitly, or on restoring a backup.
+export function importedLyrics(value, { preserveTimeKey = false } = {}) {
+  if (!value || typeof value !== 'object') return null
+  if (!Array.isArray(value.synced)) {
+    return typeof value.plain === 'string' && value.plain.length <= MAX_PLAIN_TEXT ? { plain: value.plain } : null
+  }
+  if (value.synced.length > MAX_SYNCED_LINES) return null
+  const synced = []
+  for (const line of value.synced) {
+    // Older concurrent edits used "time". Preserve their fields when
+    // merging an edit, and use "t" for reading and backup interchange.
+    const timeKey = line?.t === undefined
+    const t = timeKey ? line?.time : line.t
+    if (typeof line?.text !== 'string' || !Number.isFinite(t) || t < 0) return null
+    let start = 0
+    do {
+      if (synced.length >= MAX_SYNCED_LINES) return null
+      let end = Math.min(line.text.length, start + MAX_SYNCED_TEXT)
+      if (end < line.text.length && line.text.codePointAt(end - 1) > 0xffff) end--
+      const text = line.text.slice(start, end)
+      synced.push(timeKey && preserveTimeKey ? { time: t, text } : { t, text })
+      start = end
+    } while (start < line.text.length)
+  }
+  return { synced }
+}
+
+// A timestamp can contain several stored chunks. Render it as one cue so
+// the last chunk cannot hide the rest, including in the next-line preview.
+export function syncedText(lines, index) {
+  const line = lines[index]
+  if (!line) return ''
+  while (index > 0 && lines[index - 1].t === line.t) index--
+  let text = lines[index].text
+  for (let i = index + 1; i < lines.length && lines[i].t === line.t; i++) {
+    const n = lines[i - 1].text.length
+    const split = n === MAX_SYNCED_TEXT || (n === MAX_SYNCED_TEXT - 1 && lines[i].text.codePointAt(0) > 0xffff)
+    text += (split ? '' : ' ') + lines[i].text
+  }
+  return text
+}
 const GAP = 2                 // seconds between two syllable starts that ends a line
 const SENTENCE_END = /[.!?;:]["')\]]*$/
 const WEAK_END = /,["')\]]*$/
 
 const round = (n) => Math.round(n * 1000) / 1000
 
-/** Cleans stored or parsed lyrics: finite times, text trimmed, size capped, sorted. Anything unusable is dropped. */
+/** Keep spacing on synced lines. A space on either edge may join two chunks of one cue. */
 export function sanitizeLyrics(value) {
   if (!Array.isArray(value)) return []
   const out = []
   for (const item of value) {
     if (out.length >= MAX_LYRIC_ITEMS) break
     if (!item || typeof item !== 'object') continue
-    const t = item.t, text = typeof item.text === 'string' ? item.text.replace(/\s+/g, ' ').trim().slice(0, MAX_LYRIC_TEXT) : ''
-    if (typeof t !== 'number' || !Number.isFinite(t) || t < 0 || t > MAX_SECONDS || !text) continue
+    const t = item.t
+    if (!Number.isFinite(t) || t < 0 || t > MAX_LYRIC_SECONDS || typeof item.text !== 'string') continue
+    const text = (item.line === true ? item.text : item.text.replace(/\s+/g, ' ').trim()).slice(0, lyricTextLimit(item))
+    if (!text) continue
     const clean = { t: round(t), text }
     if (item.cont === true) clean.cont = true
     if (item.nl === true) clean.nl = true
@@ -57,16 +110,18 @@ export function groupLyricLines(input) {
     })
     return lines
   }
-  let current = null, words = 0, prev = null
+  let current = null, words = 0, length = 0, prev = null
   for (const item of items) {
     const prevEnds = prev && !prev.cont
-    const breaks = !current || item.nl ||
+    const breaks = !current || item.nl || length + (prevEnds ? 1 : 0) + item.text.length > MAX_SYNCED_TEXT ||
       (prevEnds && (item.t - prev.t >= GAP || SENTENCE_END.test(prev.text) || (WEAK_END.test(prev.text) && words >= 4) || words >= 12))
     if (breaks) {
       current = { t: item.t, end: item.t, text: '', timed: true, parts: [] }
       lines.push(current)
       words = 0
+      length = 0
     }
+    length += item.text.length + (!breaks && prevEnds ? 1 : 0)
     if (prev && !breaks && !prev.cont) current.parts[current.parts.length - 1].space = true
     if (breaks || !prev.cont) words++     // a syllable that carries on a word is not a new word
     current.parts.push({ t: item.t, text: item.text, space: false })
@@ -132,10 +187,12 @@ export class LyricsTapper {
     this.cursor = 0
   }
 
-  static fromText(text) {
-    const lines = String(text == null ? '' : text).split(/\r\n|\r|\n/).map((s) => s.replace(/\s+/g, ' ').trim().slice(0, MAX_LYRIC_TEXT)).filter(Boolean)
-    if (!lines.length) throw new Error('Paste some lyrics first')
+  static fromText(text, { keepSpacing = false } = {}) {
+    const lines = String(text == null ? '' : text).split(/\r\n|\r|\n/)
+      .map(s => keepSpacing ? s : s.replace(/\s+/g, ' ').trim()).filter(Boolean)
+    if (!lines.some(line => line.trim())) throw new Error('Paste some lyrics first')
     if (lines.length > 2000) throw new Error('Lyrics can have up to 2000 lines')
+    if (lines.some(line => line.length > MAX_SYNCED_TEXT)) throw new Error('Each line can have up to ' + MAX_SYNCED_TEXT + ' characters')
     return new LyricsTapper(lines)
   }
 
@@ -156,7 +213,7 @@ export class LyricsTapper {
 
   // a line's time must stay between the nearest timed lines before and after it
   bounds(index) {
-    let lo = 0, hi = MAX_SECONDS
+    let lo = 0, hi = MAX_LYRIC_SECONDS
     for (let i = index - 1; i >= 0; i--) if (this.lines[i].t != null) { lo = this.lines[i].t; break }
     for (let i = index + 1; i < this.lines.length; i++) if (this.lines[i].t != null) { hi = this.lines[i].t; break }
     return [lo, hi]

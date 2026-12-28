@@ -21,12 +21,12 @@ async function main() {
   })
 
   check('the chip names the current rate, custom ones included', () => {
-    assert.equal(hud.speedChipLabel(0.6), '0.6x')
-    assert.equal(hud.speedChipLabel(0.8), '0.8x')
-    assert.equal(hud.speedChipLabel(0.5), '0.5x')
-    assert.equal(hud.speedChipLabel(0.75), '0.75x')
-    assert.equal(hud.speedChipLabel(1), 'Full speed')
-    assert.equal(hud.speedChipLabel(0.333333), '0.33x')
+    assert.equal(hud.speedChipLabel(0.6), '60%')
+    assert.equal(hud.speedChipLabel(0.8), '80%')
+    assert.equal(hud.speedChipLabel(0.5), '50%')
+    assert.equal(hud.speedChipLabel(0.75), '75%')
+    assert.equal(hud.speedChipLabel(1), '100%')
+    assert.equal(hud.speedChipLabel(0.333333), '33%')
     assert.equal(hud.speedChipLabel(NaN), 'Speed')
   })
   check('a tap on the closed chip opens the list, whether or not a button was hit (no button is selected for a custom rate)', () => {
@@ -69,11 +69,13 @@ async function main() {
   for (const r of ['wait', '0.5', '0.75', '1']) { const b = mkEl({ tag: 'button' }); b.dataset.speed = r; b.onclick = () => chosen.push(b.dataset.speed); b.parent = track; track.children.push(b) }
   const body = mkEl({ dataset: { screen: 'play' } })
   const observers = [], docEvents = mkEl()
+  let checkIdle, now = 0, reducedMotion = true
+  ids['screen-play'] = mkEl()
   Object.assign(globalThis, {
-    document: { getElementById: (id) => ids[id], body, querySelector: () => null, addEventListener: docEvents.addEventListener, activeElement: null },
-    matchMedia: () => ({ matches: true, addEventListener() {} }),
+    document: { getElementById: (id) => ids[id], body, documentElement: mkEl(), querySelector: () => null, addEventListener: docEvents.addEventListener, activeElement: null },
+    matchMedia: (query) => ({ matches: reducedMotion || !query.includes('reduced-motion'), addEventListener() {} }),
     MutationObserver: class { constructor(f) { observers.push(f) } observe() {} },
-    setInterval: () => 0, requestAnimationFrame: () => 0, performance: { now: () => 0 }
+    setInterval: (f) => { checkIdle = f; return 0 }, requestAnimationFrame: () => 0, performance: { now: () => now }
   })
   const click = (target) => {                       // capture listeners on the track first, then the target's own handler
     let stopped = false
@@ -84,6 +86,31 @@ async function main() {
   }
   const seeks = []
   hud.mountPlayerHud({ seekFraction: (x) => seeks.push(x) })
+  check('idle controls expand the canvas but never trigger a new score layout while reading', () => {
+    const play = ids.btnPlay, lookup = play.querySelector
+    play.querySelector = () => ({ getAttribute: () => '#i-pause' })
+    now = 4000
+    checkIdle()
+    assert.ok(!body.classList.contains('hud-idle'), 'reduced motion keeps the controls in place')
+    reducedMotion = false
+    checkIdle()
+    assert.ok(body.classList.contains('hud-idle'))
+    const query = document.querySelector
+    document.querySelector = selector => selector.includes('.player-bottom) :focus-visible') ? play : null
+    checkIdle()
+    assert.ok(!body.classList.contains('hud-idle'), 'never hide a keyboard-focused control')
+    document.querySelector = query
+    checkIdle()
+    assert.ok(body.classList.contains('hud-idle'), 'the controls can hide again after focus leaves')
+    ids['screen-play'].classList.add('sheet-only')
+    checkIdle()
+    assert.ok(!body.classList.contains('hud-idle'))
+    ids['screen-play'].classList.remove('sheet-only')
+    reducedMotion = true
+    play.querySelector = lookup
+    checkIdle()
+    assert.ok(!body.classList.contains('hud-idle'))
+  })
   check('scrubbing follows one pointer and stops when capture is lost', () => {
     const captured = []
     const bar = ids.progress
@@ -106,9 +133,9 @@ async function main() {
     assert.deepEqual(seeks, [5, 25, 40])
     assert.deepEqual(captured, [1, 2])
   })
-  check('compact chip at rate 0.6: it shows "0.6x", is reachable, a tap opens the list and choosing a rate applies it', () => {
+  check('compact chip at rate 0.6: it shows "60%", is reachable, a tap opens the list and choosing a rate applies it', () => {
     track.dataset.rate = hud.speedChipLabel(0.6)       // what app.js does when it syncs the buttons
-    assert.equal(track.dataset.rate, '0.6x')
+    assert.equal(track.dataset.rate, '60%')
     assert.ok(track.classList.contains('compact'), 'phone layout')
     assert.equal(track.children.some((b) => b.classList.contains('on')), false, 'no button is selected for a custom rate')
     for (const f of observers) f()
@@ -258,7 +285,7 @@ async function main() {
     assert.equal(w.p.loopIteration, 1, 'counted as a looped part, like a wrap, so it is never a full-song result')
     assert.equal(w.log.syncs, 1, 'backing track follows the seek'); assert.equal(w.log.closeMore, 1, 'More closes'); assert.ok(w.log.buttons >= 1)
     assert.equal(w.log.status.length, 1)
-    assert.match(w.log.status[0], /^Looping 0:13 to 0:21\. Tap Loop to stop\.$/)
+    assert.match(w.log.status[0], /^Looping 0:13 to 0:21\. Loop off is in Loop and speed\.$/)
     assert.equal(/[\u2013\u2014]/.test(w.log.status[0]), false, 'no dashes in text')
     w.ctx.toggleLoop()
     assert.equal(w.p.loop.on, false, 'the Loop button turns the retry off')
@@ -321,7 +348,7 @@ async function main() {
     assert.match(btn[0], /<span class="lbl">Retry 8s<\/span>/); assert.match(btn[0], /aria-label="Retry 8s[^"]*"/); assert.match(btn[0], /title="[^"]*8 seconds[^"]*\(L\)/)
     assert.match(btn[0], /href="#i-retry"/); assert.ok(html.includes('id="i-retry"'), 'a distinct icon from Loop')
     const css = fs.readFileSync(path.join(root, 'player.css'), 'utf8')
-    assert.ok(css.includes(':not(#btnHands):not(#btnView):not(#btnLoop) { display: none !important; }'), 'outside More only Hands, View and Loop show, so Retry is More-only')
+    assert.ok(css.includes('.hud-actions > :not(#btnView) { display: none !important; }'), 'outside More only View shows, so Retry is More-only')
   })
   check('the L key: physical KeyL in the player only, never typing, held, modified or blocked, and it is listed in the shortcuts', () => {
     const key = (o = {}) => { const e = { code: 'KeyL', key: 'l', target: { tagName: 'BODY' }, prevented: 0, preventDefault() { e.prevented++ }, ...o }; return e }

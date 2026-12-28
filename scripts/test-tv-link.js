@@ -99,8 +99,8 @@ async function main() {
   }
   await check('E1 encodeSong builds a song message', () => {
     assert.deepEqual(encodeSong(songPlayer, { id: 'abc', title: 'Title', artist: 'Composer', keyCount: 24 }), {
-      t: 'song', id: 'abc', title: 'Title', artist: 'Composer', duration: 30, tempo: 96, keyCount: 24,
-      windowStart: 48, bars: [0, 2.5], notes: [[60, 1.235, 0.5, 0, 3, 90], [72, 2, 0.25, 1, 0, 100]]
+      t: 'song', id: 'abc', title: 'Title', artist: 'Composer', duration: 30.0004, tempo: 96, keyCount: 24,
+      windowStart: 48, bars: [0, 2.5], notes: [[60, 1.23456, 0.5, 0, 3, 90], [72, 2, 0.25, 1, 0, 100]]
     })
   })
   await check('E2 encodeSong without bars, and bad input', () => {

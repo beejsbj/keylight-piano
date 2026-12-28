@@ -1,4 +1,4 @@
-// Adds the length of every Mutopia song missing from renderer/song-durations.js (existing values are kept).
+// Adds the length of every original and Mutopia song missing from renderer/song-durations.js (existing values are kept).
 //   node tools/songs/durations.mjs
 import fs from 'node:fs'
 import path from 'node:path'
@@ -6,11 +6,13 @@ import { fileURLToPath } from 'node:url'
 import { parseMidi } from '../../renderer/smf.js'
 import { normalise } from '../../renderer/songloader.js'
 import { MUTOPIA_SONGS, applyTempoScale } from '../../renderer/songs-mutopia.js'
+import { ORIGINALS } from './originals.mjs'
 import { SONG_SECONDS } from '../../renderer/song-durations.js'
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
 const out = path.join(root, 'renderer', 'song-durations.js')
 const added = []
+for (const s of ORIGINALS) if (!(s.file in SONG_SECONDS)) added.push(`'${s.file}': ${Math.round((s.bars.length * s.beats * 60) / s.tempo)}`)
 for (const s of MUTOPIA_SONGS) {
   if (s.file in SONG_SECONDS) continue
   const bytes = fs.readFileSync(path.join(root, 'renderer', 'songs', s.file))

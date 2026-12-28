@@ -26,6 +26,7 @@ function testAppInput() {
       startArmed: mark('start'), noteOn: mark('score'), pause: mark('pause'), restart: mark('restart')
     },
     screen: 'play', song: {}, freeplay: false, setup: { open: false }, handGuideRun: null, homeLight: null,
+    IS_NATIVE_HOST: false, SCREEN_CHANNEL: 32, loopPanel: null, playerHud: null, viewMenuOpen: () => false,
     loopSections: () => null, kbKeys: () => 24, togglePlay: mark('play'),
     cancelSongGuide: () => { context.handGuideRun = null; calls.push('cancel guide') },
     editorBlocked: () => false, guided: { close() {} }, endTake() {}, rollEditor: { open: mark('editor') },
@@ -39,7 +40,7 @@ function testAppInput() {
     slice('function keyButtonAction(', 'const loopSections ='),
     slice('function restartSong(', '// Wait mode is stopped'),
     slice('function waitArmed(', 'function setMode('),
-    slice('function handleNoteOn(', '// release: the key'),
+    slice('const heldChannels =', '// release: the key'),
     slice("  $('editSong').onclick", '  // the same editor')
   ].join('\n'), context)
 
@@ -84,6 +85,15 @@ function testAppInput() {
   assert.equal(context.waitArmed(), true)
   context.handleNoteOn(60, 90)
   assert.deepEqual(calls.splice(0), ['sound', 'guide', 'sound', 'quiz', 'start', 'score'])
+  context.loopPanel = { modal: () => true }
+  context.player.armed = true
+  assert.equal(context.waitArmed(), false)
+  context.handleNoteOn(60, 90)
+  assert.deepEqual(calls.splice(0), ['sound', 'quiz'], 'a modal sheet blocks an armed start and scoring')
+  context.player.armed = false
+  context.handleNoteOn(60, 90)
+  assert.deepEqual(calls.splice(0), ['sound', 'quiz', 'score'], 'a running practice session can still receive notes')
+  context.loopPanel = null
 }
 
 function testFreshStarts({ HandGuide, handGuideOn, startPositionKey }) {

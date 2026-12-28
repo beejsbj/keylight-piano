@@ -80,7 +80,11 @@ export function describeDraft(draft, tracks) {
 export function createDraftKeeper({ session, store, beat, now = Date.now, key = DRAFT_KEY }) {
   let last = ''
   let owned = false
-  const remove = () => { try { if (store && typeof store.remove === 'function') store.remove(key) } catch (_e) { /* storage blocked */ } }
+  const remove = () => {
+    try { if (store.remove(key) === false) return false } catch (_e) { return false }
+    owned = false; last = ''
+    return true
+  }
   return {
     // true when something was written
     write() {
@@ -88,18 +92,14 @@ export function createDraftKeeper({ session, store, beat, now = Date.now, key = 
       if (!d) return false
       const sig = JSON.stringify([d.track, d.slot, d.clip])
       if (owned && sig === last) return false
-      try { store.set(key, d) } catch (_e) { return false }
+      try { if (store.set(key, d) === false) return false } catch (_e) { return false }
       last = sig; owned = true
       return true
     },
     // the take ended (kept, cancelled or turned into a loop): the copy is no longer needed
-    clear() {
-      if (!owned) return
-      owned = false; last = ''
-      remove()
-    },
+    clear() { return !owned || remove() },
     // the player decided about a stored draft: remove it whoever wrote it
-    drop() { owned = false; last = ''; remove() },
+    drop: remove,
     get written() { return owned }
   }
 }

@@ -206,10 +206,16 @@ function randomNotes(rand, count, { sorted = true, chords = true, long = false }
   }
 
   // ---------- player: active / upcoming / groups / hits equal the plain scans ----------
-  const refActive = (notes, pos) => notes.filter((x) => pos >= x.start - 1e-4 && pos < x.start + x.dur)
-  const refUpcoming = (notes, pos) => {
+  // inside a loop (Wait stands up to 0.03 s before it) a note held over from before it does not sound
+  const refActive = (notes, pos, loop) => notes.filter((x) => pos >= x.start - 1e-4 && pos < x.start + x.dur && !(loop?.on && pos >= loop.a - 0.031 && pos <= loop.b && x.start < loop.a - 1e-4))
+  // near the end of a loop the next group is the first one of its next round
+  const refUpcoming = (notes, pos, loop) => {
+    if (loop?.on && pos <= loop.b) {
+      notes = notes.filter((x) => x.start < loop.b - 1e-4 && !(pos >= loop.a - 0.031 && x.start < loop.a - 1.5e-4 && pos < loop.a))
+      if (!notes.some((x) => x.start > pos + 1e-4)) return refUpcoming(notes, loop.a - 2e-4).filter((x) => loop.b - pos + x.start - loop.a <= 2.0)
+    }
     const out = []; let t = null
-    for (const x of notes) {
+    for (const x of [...notes].sort((p, q) => p.start - q.start)) {   // the earliest group, in whatever order the list is
       if (x.start <= pos + 1e-4) continue
       if (t == null) t = x.start
       if (x.start > t + 1e-3) break
@@ -303,8 +309,8 @@ function randomNotes(rand, count, { sorted = true, chords = true, long = false }
       eq(summarize(p.score, p.mode).skipped, ex.filter((e) => e.state === 'skipped').length, `${label}: skipped count equals the entries`)
       eq(p.score.total, p.playableNotes().length, `${label}: the score follows the playable notes`)
       for (const e of ex) ok(['pending', 'hit', 'missed', 'skipped'].includes(e.state), `${label}: known state`)
-      same(p.activeNotes(p.position), refActive(p.speedNotes, p.position), `${label}: activeNotes`)
-      same(p.upcomingNotes(p.position), refUpcoming(p.speedNotes, p.position), `${label}: upcomingNotes`)
+      same(p.activeNotes(p.position), refActive(p.speedNotes, p.position, p.loop), `${label}: activeNotes`)
+      same(p.upcomingNotes(p.position), refUpcoming(p.speedNotes, p.position, p.loop), `${label}: upcomingNotes`)
       for (const g of p._groups) for (const x of g.notes) eq(p._isHit(x), ex.some((e) => e.note === x && e.state === 'hit'), `${label}: _isHit`)
     }
     for (const sorted of [true, false]) {

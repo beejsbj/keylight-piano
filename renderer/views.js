@@ -8,6 +8,7 @@
 // The stage with its lanes, and the keyboard in its current lit state, are drawn into offscreen
 // layers that are redrawn only when they change; a frame mostly draws the notes.
 import { COLORS } from './theme.js'
+import { restLetter, nextLetter, stackPlates, darkInkOn } from './key-letters.js'
 
 const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B']
 export const noteName = (p) => NOTE_NAMES[((p % 12) + 12) % 12] + (Math.floor(p / 12) - 1)
@@ -92,6 +93,7 @@ const FONT = typeof document !== 'undefined' && document.documentElement.classLi
 const SCORING_FALLBACK = { perfect: '#A3FFEB', good: '#FFCE48', early: '#B28EF3', late: '#FFA0C5', missed: '#E16E73' }
 const PLAYGROUND_FALLBACK = ['#F47676', '#F39271', '#F2B363', '#F0D665', '#F0F36E', '#AAF089',
   '#6DE8A5', '#47CEE1', '#7A9AE6', '#A390EE', '#C386DF', '#F189BE']
+const PLATE = '#F6F2EA'      // the small plate under a big letter that does not fit its key
 const WORDS = { perfect: 'Perfect', good: 'Good', early: 'Early', late: 'Late', missed: 'Miss' }
 
 // On the TV page and under html.studio (iPhone, iPad, Mac and Windows) the feedback light is ivory with a trace of amber, never the old teal (R2-6, R3-1),
@@ -217,9 +219,7 @@ function keyTones() {
   KT.rootW = mix(PAL.white, PAL.accent, 0.62)
   KT.rootB = mix(PAL.black, PAL.accent, 0.7)
   KT.scaleW = mix(PAL.white, PAL.accent2, 0.14)
-  KT.inkLabel = rgba(PAL.ink, 0.36)
-  KT.inkLabelC = rgba(PAL.ink, 0.66)
-  KT.inkLit = rgba(PAL.ink, 0.75)
+  KT.inkLabel = rgba(PAL.ink, 0.9)        // the letters on resting keys: at least 7.6:1 (scripts/test-key-letters.js)
   KT.inkBar = rgba(PAL.ink, 0.82)
 }
 keyTones()
@@ -312,16 +312,13 @@ function keyAt(x, y) {
   return -1
 }
 
-function layout(ctx, W, H, ws, flat, dpr) {
-  if (G.W === W && G.H === H && G.ws === ws && G.ctx === ctx && G.flat === flat && G.dpr === dpr) return
-  Object.assign(G, { W, H, ws, ctx, flat, dpr })
-  G.id++
-  beamCache.clear()
-  // across, in white-key widths from the keyboard's left end
+// Physical key centres, in white-key widths. Settings can calibrate a keyboard
+// before any canvas has been drawn, including just after an octave correction.
+function placeKeys(row, ws) {
   let wx = IS_BLACK[pcOf(ws)] ? 0.5 : 0
   let nWhite = 0
-  for (let i = 0; i < keys.length; i++) {
-    const k = keys[i]
+  for (let i = 0; i < row.length; i++) {
+    const k = row[i]
     k.pitch = ws + i
     k.pc = pcOf(k.pitch)
     k.black = IS_BLACK[k.pc]
@@ -329,8 +326,20 @@ function layout(ctx, W, H, ws, flat, dpr) {
     else { const c = wx + BLACK_SHIFT[k.pc]; k.lx0 = c - BLACK_W / 2; k.lx1 = c + BLACK_W / 2 }
     k.lc = (k.lx0 + k.lx1) / 2
   }
-  G.span = wx + (IS_BLACK[pcOf(ws + keys.length - 1)] ? 0.5 : 0)
-  G.nWhite = nWhite
+  return { span: wx + (IS_BLACK[pcOf(ws + row.length - 1)] ? 0.5 : 0), nWhite }
+}
+
+export function physicalKeys(base, count) {
+  const row = Array.from({ length: count }, () => ({}))
+  placeKeys(row, base)
+  return row.map((k) => ({ pitch: k.pitch, black: k.black, cx: k.lc, w: k.lx1 - k.lx0 }))
+}
+
+function layout(ctx, W, H, ws, flat, dpr) {
+  if (G.W === W && G.H === H && G.ws === ws && G.ctx === ctx && G.flat === flat && G.dpr === dpr) return
+  Object.assign(G, { W, H, ws, ctx, flat, dpr }, placeKeys(keys, ws))
+  G.id++
+  beamCache.clear()
   G.kbH = Math.min(Math.round(Math.max(110, H * 0.225)), H * 0.5)
   G.kbTop = H - G.kbH
   if (flat) layoutFlat(ctx, W, H)
@@ -537,6 +546,7 @@ function computeFingers(notes) {
 /* ------------------------------------------------------- per-frame state */
 const kAct = new Array(MAX_KEYS).fill(null)
 const kNext = new Array(MAX_KEYS).fill(null)
+const kBig = new Uint8Array(MAX_KEYS)              // this key carries the big letter now
 const kWait = new Array(MAX_KEYS).fill(null)
 const kFb = new Array(MAX_KEYS).fill(null)
 const kFbA = new Float32Array(MAX_KEYS)
@@ -977,12 +987,14 @@ export function drawScene(ctx, W, H, s) {
 function prepareKeys(s, view, ws, wall, freeplay, pos) {
   for (let i = 0; i < keys.length; i++) { kAct[i] = null; kNext[i] = null; kWait[i] = null; kFb[i] = null; kFbA[i] = 0; kHeld[i] = 0 }
   const waiting = !!s.waiting
+  let anyWait = false
   if (waiting && s.needPitches && typeof s.needPitches[Symbol.iterator] === 'function') {
     for (const p of s.needPitches) {
       const i = p - ws
       if (i < 0 || i >= keys.length) continue
       let c = null
       if (Array.isArray(s.waitNotes)) for (const n of s.waitNotes) if (n.pitch === p) { c = noteColor(n, view, isStudio); break }
+      anyWait = true
       kWait[i] = c || noteColor({ pitch: p, hand: p < 60 ? 'left' : 'right' }, view, isStudio)
     }
   }
@@ -1005,6 +1017,8 @@ function prepareKeys(s, view, ws, wall, freeplay, pos) {
       if (i >= 0 && i < keys.length && !kAct[i] && !kNext[i]) kNext[i] = noteColor(n, view, isStudio)
     }
   }
+  // big letters: what to play now, and the group after it while the song is not waiting for anything
+  for (let i = 0; i < keys.length; i++) kBig[i] = !freeplay && (kWait[i] || kAct[i] || (kNext[i] && !anyWait)) ? 1 : 0
   if (s.held && typeof s.held[Symbol.iterator] === 'function') {
     for (const p of s.held) { const i = p - ws; if (i >= 0 && i < keys.length) kHeld[i] = 1 }
   }
@@ -1052,6 +1066,7 @@ function keyStates(freeplay, scaleSet, root) {
     kDown[i] = down
     sig += c
     sig += lit ? '*' : down ? 'v' : ','
+    if (kBig[i]) sig += '!'
   }
   return sig
 }
@@ -1077,6 +1092,7 @@ function drawFrame3D(ctx, s, W, H, view, notes, freeplay, pos, wall, sig) {
   ctx.drawImage(kb.canvas, 0, kb.top, W, H - kb.top)
   drawKeyOverlays3D(ctx, pulse)
   drawKeyGlows3D(ctx, pulse)
+  drawNextLetters(ctx)
   if (!reducedMotion()) drawSparks(ctx, wall)
   drawWords(ctx, wall)
   drawHud(ctx, s, wall)
@@ -1464,7 +1480,6 @@ function drawKeyboard3D(g) {
   for (const k of keys) if (!k.black) drawWhiteKey(g, k, kFill[k.i], kLit[k.i], kDown[k.i])
   for (const k of keys) if (k.black) drawBlackShadow(g, k)
   for (const k of keys) if (k.black) drawBlackKey(g, k, kFill[k.i], kLit[k.i], kDown[k.i])
-  for (const k of keys) if (!k.black) drawWhiteLabel(g, k, false)
   // lit keys glow a little into their neighbours
   g.globalCompositeOperation = 'lighter'
   for (const k of keys) {
@@ -1474,15 +1489,73 @@ function drawKeyboard3D(g) {
   }
   g.globalCompositeOperation = 'source-over'
   g.globalAlpha = 1
+  // over the light, so no glow washes a letter out; the key to play next gets its big letter in drawNextLetters
+  for (const k of keys) if (!k.black && !kBig[k.i]) drawWhiteLabel(g, k)
 }
 
+/* ------------------------------------------------------------- key letters (key-letters.js decides, this draws) */
+const letterWidths = new Map()
+function letterWidth(g, text, size, weight) {
+  const fonts = typeof document !== 'undefined' && document.fonts ? document.fonts.status : ''
+  const key = fonts + weight + text
+  let w = letterWidths.get(key)
+  if (w == null) {
+    const was = g.font
+    g.font = `${weight} 100px ${FONT}`
+    w = g.measureText(text).width
+    g.font = was
+    letterWidths.set(key, w)
+  }
+  return (w * size) / 100
+}
+const inkOn = (fill) => (darkInkOn(rgbOf(fill), rgbOf(PAL.ink)) ? PAL.ink : '#FFFFFF')
+// the part of a white key's face in front of the black keys: top and bottom edge on screen
+function whiteFace(k) {
+  if (G.flat) return { top: G.kbTop + G.bh + 2, bottom: G.H - 3 }
+  return { top: Y3(P.dbf, 0), bottom: Y3(P.df, kDown[k.i] ? -M.dip * 0.85 : 0) }
+}
+const faceX = (k, y) => (G.flat ? k.cx : k.farCx + ((k.cx - k.farCx) * (y - G.kbTop)) / Math.max(1, Y3(P.df, 0) - G.kbTop))
 // the name at the front of a white key, the Cs with their octave
-function drawWhiteLabel(g, k, flashed) {
-  const isC = k.pc === 0, d = P.df + 0.5
-  const fs = Math.max(9, Math.min(12, G.ww * 0.13))
-  g.font = `${isC ? 700 : 500} ${fs}px ${FONT}`
-  g.fillStyle = kLit[k.i] || flashed ? KT.inkLit : isC ? KT.inkLabelC : KT.inkLabel
-  g.fillText(isC ? noteName(k.pitch) : NOTE_NAMES[k.pc], X3(k.lc - G.span / 2, d), Y3(d, kDown[k.i] ? -M.dip * 0.85 : 0))
+function drawWhiteLabel(g, k) {
+  const l = restLetter({ letter: NOTE_NAMES[k.pc], full: k.pc === 0 ? noteName(k.pitch) : '', keyW: k.w, widthOf: (t, s, w) => letterWidth(g, t, s, w) })
+  if (!l) return
+  const face = whiteFace(k)
+  const y = Math.max(Math.min(face.top + l.size * 0.6, face.bottom - l.size * 0.5), face.bottom - l.size * 0.5 - Math.max(4, (face.bottom - face.top) * 0.16))
+  g.font = `${l.weight} ${l.size}px ${FONT}`
+  g.fillStyle = kLit[k.i] || kFb[k.i] ? inkOn(kFb[k.i] || kFill[k.i]) : KT.inkLabel
+  g.fillText(l.text, faceX(k, y), y)
+}
+
+// The big letters: on the keys the song waits for, on the ones sounding now and on the group that comes next. Drawn last, so
+// neither a black key nor the light of its neighbours lies over them.
+function drawNextLetters(ctx) {
+  const plates = []
+  for (const k of keys) {
+    if (!kBig[k.i]) continue
+    const hue = kWait[k.i] || kAct[k.i] || kNext[k.i], face = whiteFace(k)
+    const l = nextLetter({ letter: BAR_NAMES[k.pc], black: k.black, keyW: k.w, room: face.bottom - face.top, widthOf: (t, s, w) => letterWidth(ctx, t, s, w) })
+    if (l.plate) {
+      const front = k.black ? (G.flat ? G.kbTop + G.bh - 12 : Y3(P.dbf + M.blackSlope, M.blackH)) : face.bottom - 3
+      const y = front - l.h / 2 - 2
+      plates.push({ ...l, x: Math.max(l.w / 2 + 2, Math.min(G.W - l.w / 2 - 2, k.black ? k.farCx + (k.cx - k.farCx) * 0.5 : faceX(k, y))), y, min: G.kbTop + 4 + l.h / 2, hue })
+      continue
+    }
+    const y = (face.top + face.bottom) / 2 + (face.bottom - face.top) * 0.02
+    ctx.font = `${l.weight} ${l.size}px ${FONT}`
+    // a waiting key pulses between the key's own colour and the hand's, both light: one ink does for the whole pulse
+    ctx.fillStyle = inkOn(kFb[k.i] || (kWait[k.i] ? mix(kFill[k.i], kWait[k.i], 0.72) : kFill[k.i]))
+    ctx.fillText(l.text, faceX(k, y), y)
+  }
+  if (!plates.length) return
+  plates.sort((a, b) => a.x - b.x)
+  for (const p of stackPlates(plates, G.W)) {
+    roundRect(ctx, p.x - p.w / 2, p.y - p.h / 2, p.w, p.h, 5)
+    ctx.fillStyle = PLATE; ctx.fill()
+    ctx.strokeStyle = p.hue; ctx.lineWidth = 2; ctx.stroke()
+    ctx.font = `${p.weight} ${p.size}px ${FONT}`
+    ctx.fillStyle = PAL.ink
+    ctx.fillText(p.text, p.x, p.y + 0.5)
+  }
 }
 
 // white key top: full width at the back, rounded corners at the front
@@ -1655,7 +1728,7 @@ function drawKeyOverlays3D(ctx, pulse) {
       ctx.lineWidth = 2
       ctx.stroke()
     }
-    drawWhiteLabel(ctx, k, !!kFb[i])
+    if (!kBig[i]) drawWhiteLabel(ctx, k)
     if (i > 0 && keys[i - 1].black) kRedrawBlack[i - 1] = 1
     if (i < keys.length - 1 && keys[i + 1].black) kRedrawBlack[i + 1] = 1
   }
@@ -1915,7 +1988,6 @@ function drawKeyboardFlat(ctx, wall) {
   ctx.fillStyle = PAL.bed; ctx.fillRect(0, top, W, G.kbH)
 
   const wTop = top + 2, wH = H - wTop - 2
-  const fs = Math.max(9, Math.min(12, G.ww * 0.15))
   // white keys
   for (const k of keys) {
     if (k.black) continue
@@ -1930,11 +2002,7 @@ function drawKeyboardFlat(ctx, wall) {
     if (kWait[i]) { ctx.strokeStyle = rgba(kWait[i], 0.5 + 0.5 * pulse); ctx.lineWidth = 2; ctx.stroke() }
     if (kFb[i]) { ctx.globalAlpha = 0.85 * kFbA[i]; ctx.fillStyle = kFb[i]; ctx.fill(); ctx.globalAlpha = 1 }
     ctx.fillStyle = G.whiteShade; ctx.fill()
-    // label
-    const isC = k.pc === 0
-    ctx.font = `${isC ? 700 : 500} ${fs}px ${FONT}`
-    ctx.fillStyle = lit || kFb[i] ? KT.inkLit : isC ? KT.inkLabelC : KT.inkLabel
-    ctx.fillText(isC ? noteName(k.pitch) : NOTE_NAMES[k.pc], k.cx, H - 10 - fs * 0.5 + dy)
+    if (!kBig[i]) drawWhiteLabel(ctx, k)
   }
   // black keys
   const bh = G.bh
@@ -1959,6 +2027,7 @@ function drawKeyboardFlat(ctx, wall) {
     roundRect(ctx, k.x + 2.5, top + bh - 9 + dy, k.w - 5, 5, 2.5); ctx.fill()
   }
   ctx.fillStyle = G.kbShadow; ctx.fillRect(0, top, W, 12)
+  drawNextLetters(ctx)
 }
 
 /* --------------------------------------------------------------------- HUD */
@@ -2008,7 +2077,7 @@ function drawHud(ctx, s, wall) {
   if (s.waiting && s.waitPill !== false) {
     const pulse = reducedMotion() ? 1 : 0.5 + 0.5 * Math.sin(wall * Math.PI * 2 * 1.3)
     ctx.font = `600 13px ${FONT}`
-    const text = 'Your turn: play the glowing keys'
+    const text = W < 560 ? 'Your turn' : 'Your turn: play the glowing keys'   // a phone has the hand colours and the score on this row too
     const tw = ctx.measureText(text).width
     const pw = tw + 44, ph = 30, x = W / 2 - pw / 2, y = Math.max(14, Number(s.hudTop) || 0)   // hudTop: below the floating top bar
     ctx.fillStyle = isStudio ? 'rgba(20,22,29,0.86)' : rgba(PAL.ink, 0.86)

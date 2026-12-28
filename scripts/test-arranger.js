@@ -114,7 +114,7 @@ function assertInvariants(out, { difficulty, keyRange, rawStarts }) {
 }
 
 ;(async () => {
-  const { arrange, cleanCoverNotes, DIFFICULTIES } = await load('arranger.js')
+  const { arrange, cleanCoverNotes, separateHands, DIFFICULTIES } = await load('arranger.js')
   const { parseMidi } = await load('smf.js')
   const { normalise } = await load('songloader.js')
   const { assignFingering } = await load('fingering.js')
@@ -266,6 +266,24 @@ function assertInvariants(out, { difficulty, keyRange, rawStarts }) {
     process.stdout.write(`  (2,000-note arrange: ${elapsed.toFixed(2)} ms)\n`)
   })
 
+  await check('split backtracking handles alternating sparse and dense clusters in any input order', () => {
+    const raw = []
+    for (const [step, size] of [1, 88, 3, 1, 48, 2, 88, 1].entries()) {
+      for (let i = 0; i < size; i++) {
+        raw.push(Object.freeze({ pitch: 108 - i, start: step * 0.5 + (i % 3) * 0.01, dur: 0.2 }))
+      }
+    }
+    Object.freeze(raw)
+    for (const difficulty of ['easy', 'medium', 'full']) {
+      const opts = { difficulty, keyRange: { lo: 21, hi: 108 } }
+      const out = arrange(raw, opts)
+      assert.ok(out.some((n) => n.hand === 'left'))
+      assert.ok(out.some((n) => n.hand === 'right'))
+      assert.deepEqual(out, arrange([...raw].reverse(), opts))
+      assertInvariants(out, opts)
+    }
+  })
+
   await check('arranges a dense 20-minute song on 24 keys', () => {
     const raw = []
     for (let i = 0; i < 4800; i++) {
@@ -276,9 +294,14 @@ function assertInvariants(out, { difficulty, keyRange, rawStarts }) {
     }
     const opts = { difficulty: 'full', keyRange: KEY_RANGES[0] }
     arrange(raw, opts)
-    const t0 = performance.now()
-    const out = arrange(raw, opts)
-    const ms = performance.now() - t0
+    // The fastest of five: one run also measures whatever else the machine is doing, and a shared CI Mac went 10 ms over
+    // the limit on unchanged code. A slower arranger makes all five slow, so the limit itself stays at 200 ms.
+    let out, ms = Infinity
+    for (let run = 0; run < 5; run++) {
+      const t0 = performance.now()
+      out = arrange(raw, opts)
+      ms = Math.min(ms, performance.now() - t0)
+    }
     assertInvariants(out, opts)
     assert.ok(out.length >= 4800, 'melody survives arrangement')
     assert.ok(ms < 200, `dense arrange took ${ms.toFixed(2)} ms (target < 200 ms)`)
@@ -322,6 +345,48 @@ function assertInvariants(out, { difficulty, keyRange, rawStarts }) {
       assert.equal(checkNotes(song.notes).error, undefined, `${file}: checkNotes ok`)
     }
     process.stdout.write(`  (verified ${files.length} MIDIs (${spikeFiles.length} spike + 1 fixture) x ${DIFFICULTIES.length} difficulties x ${KEY_RANGES.length} ranges; max ${maxMs.toFixed(2)} ms on ${worstCase})\n`)
+  })
+
+  await check('rolled chords keep their original onsets and velocity roles after transposition', () => {
+    const raw = Object.freeze([
+      { pitch: 72, start: 0, dur: 0.6 }, { pitch: 67, start: 0.02, dur: 0.11 },
+      { pitch: 55, start: 0.01, dur: 0.3 }, { pitch: 48, start: 0.025, dur: 0.3 },
+      { pitch: 55, start: 0.21, dur: 0.2 }, { pitch: 48, start: 0.225, dur: 0.2 },
+      { pitch: 72, start: 0.65, dur: 0.3 }, { pitch: 67, start: 0.66, dur: 0.3 },
+      { pitch: 48, start: 0.65, dur: 0.3 }, { pitch: 55, start: 0.66, dur: 0.3 }
+    ].map(Object.freeze))
+    const opts = { difficulty: 'full', keyRange: KEY_RANGES[0] }
+    assert.deepEqual(arrange(raw, opts), [
+      { pitch: 60, start: 0, dur: 0.6, vel: 100, hand: 'right' },
+      { pitch: 55, start: 0.02, dur: 0.11, vel: 70, hand: 'right' },
+      { pitch: 48, start: 0.025, dur: 0.4, vel: 78, hand: 'left' },
+      { pitch: 48, start: 0.65, dur: 0.3, vel: 74, hand: 'left' },
+      { pitch: 60, start: 0.65, dur: 0.3, vel: 96, hand: 'right' },
+      { pitch: 55, start: 0.66, dur: 0.3, vel: 70, hand: 'right' }
+    ])
+  })
+
+  await check('chained onsets keep the longest duplicate pitch, breaking ties by earliest start', () => {
+    const opts = { difficulty: 'full', keyRange: KEY_RANGES[1] }
+    for (const dur of [0.08, 0.12]) {
+      const out = arrange([
+        { pitch: 72, start: 0.06, dur },
+        { pitch: 67, start: 0.03, dur: 0.08 },
+        { pitch: 72, start: 0, dur: 0.08 }
+      ], opts)
+      assert.deepEqual(out.filter((n) => n.pitch === 72), [
+        { pitch: 72, start: dur === 0.08 ? 0 : 0.06, dur, vel: 100, hand: 'right' }
+      ])
+    }
+  })
+
+  await check('separating hands merges octave collisions without mutating or copying input metadata', () => {
+    const left = Object.freeze([
+      Object.freeze({ pitch: 60, start: 0.125, dur: 0.5, hand: 'left' }),
+      Object.freeze({ pitch: 48, start: 0.25, dur: 0.625, finger: 3 })
+    ])
+    const right = Object.freeze([Object.freeze({ pitch: 60, start: 0, dur: 0.8 })])
+    assert.deepEqual(separateHands(left, right, KEY_RANGES[0]), [{ pitch: 48, start: 0.125, dur: 0.75 }])
   })
 
   await check('importer and backup-format validate and round-trip coverRaw and coverArrangement', async () => {

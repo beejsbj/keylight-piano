@@ -44,7 +44,11 @@ export function mountSettingsSearch(root = document) {
       const title = norm((card.querySelector('h3, summary') || {}).textContent)
       const groups = [...card.querySelectorAll(':scope > .kl-group')]
       if (root.documentElement?.classList.contains('studio')) {
-        for (const footer of card.querySelectorAll(':scope > p.cam-help')) footer.classList.toggle('s-off', !!q)
+        // A live status can be the next calibration step or a connection
+        // warning. Hide only static footers while the matched card is open.
+        for (const footer of card.querySelectorAll(':scope > p.cam-help')) {
+          footer.classList.toggle('s-off', !!q && footer.getAttribute('role') !== 'status')
+        }
       }
       const all = !q || title.includes(q)
       let any = false

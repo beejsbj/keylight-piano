@@ -32,7 +32,7 @@ export function classifyRun(run) {
   // a run that skipped notes (a seek forward) only played part of the song, and so did one that wrapped a loop even if the loop
   // was turned off before the end (the loop sent it back, so some of the song was played twice or not at all)
   // and one where the hand was switched part way kept the judgements made with the other hand
-  const span = section || looped || (run.skipped || 0) > 0 || (run.loopIteration || 0) > 0 || run.handChanged ? 'part' : 'song'
+  const span = section || looped || (run.skipped || 0) > 0 || (run.loopIteration || 0) > 0 || run.handChanged || run.retried ? 'part' : 'song'
   const keys = Number.isFinite(run.keys) ? Math.round(run.keys) : 0
   const range = run.outside && keys > 0 ? 'keys' + keys : 'all'
   const mode = run.mode === 'PRACTISE' ? 'wait' : 'timed'
@@ -52,7 +52,7 @@ export function contextOf(player, song, summary) {
   if (!player || !song || !summary) return null
   const from = player.sectionStart || 0
   return classifyRun({
-    hand: player.handFilter, sectionStart: from, endAt: player.endAt, duration: song.duration, loop: player.loop, loopIteration: player.loopIteration,
+    hand: player.handFilter, sectionStart: from, endAt: player.endAt, duration: song.duration, loop: player.loop, loopIteration: player.loopIteration, retried: player.retried,
     handChanged: !!player.handChangedMidRun, skipped: summary.skipped, rate: player.rate, minRate: player.minRate, mode: summary.mode === 'PRACTISE' ? 'PRACTISE' : 'PLAY', keys: player.windowKeys,
     outside: notesOutside(song.notes, { hand: player.handFilter, from, to: player.endAt, windowAt: (t) => player.windowAt(t), windowKeys: player.windowKeys })
   })
@@ -140,5 +140,5 @@ export function bestCaption(info, main = true) {
 export function removedSongKeys(allKeys, file, songKey = file) {
   const scores = ['lumi.best.', 'lumi.bestacc.', 'lumi.bestctx.'].map((p) => p + file)
   const exact = new Set(['lumi.fav.' + file, 'lumi.bookmarks.' + songKey, 'lumi.guided.session.' + songKey])
-  return allKeys.filter((k) => exact.has(k) || scores.some((s) => k === s || k.startsWith(s + '.cover-v1.')))
+  return allKeys.filter((k) => exact.has(k) || k.startsWith('lumi.guided.session.' + songKey + '.parts-v1.') || scores.some((s) => k === s || k.startsWith(s + '.cover-v1.') || k.startsWith(s + '.parts-v1.')))
 }

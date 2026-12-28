@@ -96,14 +96,19 @@ class MidiPort extends EventTarget {
   }
   // onFail: the caller's own handler for a failed send (the native queue answers after the fact). Without one it is the access's error.
   send(data, timestamp = 0, onFail) {
+    this.sendConfirmed(data, timestamp)
+      .catch((error) => (typeof onFail === 'function' ? onFail(error) : this.access.fail(error, { port: this.id, op: 'send' })))
+  }
+  // The light test needs to know when the native queue accepts the final release.
+  // Keep validation synchronous and the public Web MIDI send() return value unchanged.
+  sendConfirmed(data, timestamp = 0) {
     if (this.type !== 'output' || this.state !== 'connected') throw new DOMException('Output unavailable', 'InvalidStateError')
     const bytes = Array.from(data)
     if (!bytes.length || bytes.length > 65536 || bytes.some((b) => !Number.isInteger(b) || b < 0 || b > 255)) throw new TypeError('Expected 1..65536 MIDI bytes')
     if (!Number.isFinite(timestamp)) throw new TypeError('Invalid timestamp')
     // The native serial queue opens implicitly and schedules against its monotonic clock.
-    nativeRequest('send', { port: this.id, bytes, delay: Math.max(0, timestamp - performance.now()) })
-      .then(() => { if (this.connection !== 'open') { this.connection = 'open'; this.access.changed(this) } })
-      .catch((error) => (typeof onFail === 'function' ? onFail(error) : this.access.fail(error, { port: this.id, op: 'send' })))
+    return nativeRequest('send', { port: this.id, bytes, delay: Math.max(0, timestamp - performance.now()) })
+      .then(() => { if (this.state === 'connected' && this.connection !== 'open') { this.connection = 'open'; this.access.changed(this) } })
   }
   clear() {
     if (this.type !== 'output' || this.state !== 'connected') throw new DOMException('Output unavailable', 'InvalidStateError')

@@ -113,6 +113,14 @@ const { pathToFileURL } = require('node:url')
   assert.equal(head.dataset.sheetHand, undefined)
   assert.equal(head.style.getPropertyValue('--sheet-note-color'), undefined)
 
+  // The vertical placement must already be correct before a playback frame.
+  // Entering Sheet only must never apply a second centring transform.
+  box.classList.add('sheet-only')
+  strip.place()
+  strip.update(0.5)
+  assert.equal(transforms.at(-1), 'translate3d(50px,0,0)')
+  box.classList.remove('sheet-only')
+
   // The combined view fits the music box below the HUD. Sheet only fits the centred score to the strip.
   box.clientHeight = 216
   music.clientHeight = 152
@@ -130,6 +138,9 @@ const { pathToFileURL } = require('node:url')
   box.clientHeight = 500
   strip.fit()
   assert.equal(strip.osmd.zoom, (500 - 28) / 200)
+  box.querySelector = (selector) => selector === '.sheet-head' ? { offsetTop: 116 } : null
+  strip.fit()
+  assert.equal(strip.osmd.zoom, (500 - 116 - 28) / 200, 'the score clears the title and hint on a short screen')
 
   console.log('test-sheet: ok')
 })().catch((e) => { console.error(e); process.exit(1) })

@@ -1,8 +1,5 @@
 /* Guided practice (guided.js): a modal over the player. Stage 3 of docs/DESIGN-DIRECTION.md: a bottom sheet on iPhone, a centred
    panel from 700px up. The header stays put and the body scrolls; one filled button. Flat surfaces, hairlines, no glow. */
-.guided-btn { height: 36px; padding: 0 16px; font-size: 14px; flex: none; border-color: var(--chrome-line); color: var(--chrome-text); }
-.guided-btn:hover { background: var(--chrome-hover); border-color: var(--outline); }
-@media (pointer: coarse) { .guided-btn { height: 44px; } }
 
 .guided {
   position: fixed; inset: 0; z-index: 80; display: grid; place-items: end center; padding: 0;

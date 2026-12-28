@@ -6,7 +6,7 @@ const path = require('node:path')
 
 const MAX_LINE = 16 * 1024
 const OS = new Set(['mac', 'windows'])
-const FROM = new Set(['override', 'service-app', 'tracking-app', 'library-support', 'app-scan', 'library-scan', 'program-files', 'system'])
+const FROM = new Set(['override', 'roli-airwave', 'service-app', 'tracking-app', 'library-support', 'app-scan', 'library-scan', 'program-files', 'system'])
 const RUNTIME = new Set(['missing', 'loaded', 'incompatible'])
 const SERVICE = new Set(['connected', 'lost', 'not_running'])
 const DEVICE = new Set(['attached', 'lost', 'failed'])
@@ -58,13 +58,26 @@ function helperPath({ root, resourcesPath, packaged, platform = process.platform
   return exists(file) ? file : null
 }
 
-function createAirwaveBridge({ spawn, findHelper, send, log = () => {}, env = {} }) {
+function createAirwaveBridge({ spawn, findHelper, send, owner, probeServices, log = () => {}, env = {} }) {
+  // The tracking library runs inside the helper. Only pass known loader,
+  // override and fixture options, including when a developer launches the app.
+  const helperEnv = {}
+  for (const key of ['PATH', 'SystemRoot', 'ProgramFiles', 'KEYLIGHT_LEAPC', 'KEYLIGHT_LEAPC_PATH',
+    'KEYLIGHT_TEST_APPS_ROOT', 'KEYLIGHT_TEST_LIB_ROOT', 'KEYLIGHT_FAKE_DEVICE_TYPE', 'KEYLIGHT_FAKE_FRAMES',
+    'KEYLIGHT_FAKE_LIFT_DIR', 'KEYLIGHT_FAKE_NOT_RUNNING', 'KEYLIGHT_FAKE_POSE']) {
+    if (typeof env[key] === 'string') helperEnv[key] = env[key]
+  }
   let child = null
   const stop = () => {
     const c = child
     child = null
     if (c) { c.stdout.removeAllListeners('data'); try { c.kill() } catch (_e) { /* already gone */ } }
   }
+  // Tracking belongs to the page that requested it. A crashed renderer cannot
+  // send pagehide. A new document must start its own session with Connect.
+  owner?.on('render-process-gone', stop)
+  owner?.on('did-navigate', stop)
+  owner?.once('destroyed', stop)
   return {
     running: () => !!child,
     start() {
@@ -72,11 +85,20 @@ function createAirwaveBridge({ spawn, findHelper, send, log = () => {}, env = {}
       const file = findHelper()
       if (!file) return { ok: false, reason: 'no-helper' }
       let c
-      try { c = spawn(file, [], { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true, env }) } catch (e) {
+      try { c = spawn(file, [], { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true, env: helperEnv }) } catch (e) {
         log('[airwave] could not start the helper: ' + e.code)
         return { ok: false, reason: 'spawn-failed' }
       }
       child = c
+      // Only the two service states leave this process. A reply from an old helper
+      // must never label the next attempt (or a disconnected sensor).
+      if (probeServices) {
+        const probe = async () => {
+          const flags = await probeServices()
+          if (c === child && flags) send({ t: 'services', roli: flags.roli, ultraleap: flags.ultraleap })
+        }
+        probe().catch(() => {}) // unknown, not evidence that a service stopped
+      }
       let buffer = ''
       let skipping = false
       c.stdout.setEncoding('utf8')
@@ -97,11 +119,15 @@ function createAirwaveBridge({ spawn, findHelper, send, log = () => {}, env = {}
       })
       const ended = (code, signal) => {
         if (child !== c) return
+        c.stdout.removeAllListeners('data')
         child = null
         send({ t: 'exit', code: Number.isInteger(code) ? code : null, signal: typeof signal === 'string' ? signal : null })
       }
       c.on('error', (e) => { log('[airwave] helper error: ' + e.code); ended(null, null) })
-      c.on('exit', ended)
+      // Node may deliver exit while the pipe still holds the last runtime
+      // diagnostic. Drain it before the tracker tears down this attempt.
+      c.once('exit', (code, signal) => { if (!c.stdout.readable) ended(code, signal) })
+      c.once('close', ended)
       return { ok: true }
     },
     stop
@@ -114,6 +140,7 @@ function createAirwaveBridge({ spawn, findHelper, send, log = () => {}, env = {}
 // /Library, and on Windows the service states. Every parser is a pure function of text; every
 // result passes through sanitizeDiagnostics, and a probe that fails becomes null ("not available").
 const WORDS = /ultraleap|leap|roli|luminary|airwave/i
+const trackingName = (s) => WORDS.test(s) || s === 'libtrack_server'
 const PROBE_MS = 4000
 const SERVICE_BUFFER = 256 * 1024
 const SERVICE_PAGES = 4
@@ -147,15 +174,47 @@ function cleanExtension(e) {
   return { id: e.id, version, state }
 }
 
-// one program name per line (a path or a bare name) -> unique base names that match, at most 12
+// If ps gives the executable path, a server packaged inside ROLI's own service
+// belongs to that service, even if it shares a filename with Ultraleap's server.
+const ROLI_SERVICE_BIN = '/Applications/ROLI Airwave Control.app/Contents/Helpers/com.roli.airwave.service.app/Contents/MacOS/'
+// When the full command is unavailable, Apple's ps prints the kernel name
+// in parentheses. p_comm keeps at most 16 characters, too few for ROLI's
+// service. Retain the uncertain observation without declaring it running.
+const SHORT_ROLI = '(com.roli.airwave)'
+function macProcessName(line) {
+  const file = line.trim()
+  if (file === '(libtrack_server)') return 'libtrack_server'
+  const name = path.posix.basename(file)
+  return file === ROLI_SERVICE_BIN + name && name && name !== '.' && name !== '..' ? 'com.roli.airwave.service' : name
+}
+
+// one program name per line (a path or a bare name) -> unique matching names, at most 12
 function parseProcessNames(text, sep = '/') {
   const seen = new Set()
+  const service = (name) => name === 'com.roli.airwave.service' || name === 'libtrack_server' || name === SHORT_ROLI
   for (const raw of String(text || '').split('\n')) {
-    const name = raw.trim().split(sep).pop().trim()
-    if (name && PROC_NAME.test(name) && WORDS.test(name)) seen.add(name)
-    if (seen.size >= 12) break
+    const name = sep === '/' ? macProcessName(raw) : raw.trim().split(sep).pop().trim()
+    // Keep scanning for the two exact names even after a busy host fills the report.
+    if (seen.size >= 12 && !service(name)) continue
+    if (name && PROC_NAME.test(name) && trackingName(name)) seen.add(name)
   }
-  return [...seen]
+  const names = [...seen]
+  if (names.length > 12) names.sort((a, b) => Number(service(b)) - Number(service(a)))
+  return names.slice(0, 12)
+}
+// On Mac, Airwave Control's window and the service are different processes.
+// Check the two service identities on Connect, independently of the capped export.
+function trackingServices(execFile) {
+  return new Promise((resolve) => {
+    try {
+      execFile('/bin/ps', ['-axo', 'comm='], { timeout: PROBE_MS, maxBuffer: 1024 * 1024, encoding: 'utf8' }, (err, output) => {
+        if (err || typeof output !== 'string' || !output.trim()) return resolve(null)
+        const names = output.split('\n').map(macProcessName)
+        const roli = names.includes('com.roli.airwave.service') ? true : names.includes(SHORT_ROLI) ? null : false
+        resolve({ roli, ultraleap: names.includes('libtrack_server') })
+      })
+    } catch (_e) { resolve(null) }
+  })
 }
 // `tasklist /fo csv /nh`: "image.exe","pid",...
 function parseTasklist(text) {
@@ -181,6 +240,8 @@ function parseServices(text) {
 
 // Names of app bundles in /Applications and folders in /Library/Application Support that match,
 // and which libLeapC*.dylib files each holds (up to 4 folders deep, never following links).
+// Only the known ROLI service path is allowed deeper. Walk each component with Dirent
+// checks so aliases (including Current) do not lead outside the bundle or count twice.
 // Bounded by an entry count and a time limit; whatever was found by then is reported.
 function findCandidates({ fs, now = Date.now, roots = [['/Applications', '/Applications', true], ['/Library/Application Support', '/Library/Application Support', false]] }) {
   const deadline = now() + WALK.ms
@@ -211,21 +272,53 @@ function findCandidates({ fs, now = Date.now, roots = [['/Applications', '/Appli
       else if (e.isFile() && /^libLeapC.*\.dylib$/i.test(e.name)) found.push(full)
     }
   }
+  const servicePath = ['Contents', 'Helpers', 'com.roli.airwave.service.app', 'Contents', 'Frameworks', 'LeapC.framework']
+  const findFramework = (dir, level, found) => {
+    for (const e of list(dir, () => found.length >= WALK.libs)) {
+      const full = dir + '/' + e.name
+      if (level < servicePath.length) {
+        if (e.name !== servicePath[level] || !e.isDirectory()) continue
+        findFramework(full, level + 1, found)
+        return
+      }
+      const part = level - servicePath.length
+      if ((part === 0 || part === 2) && e.name === 'LeapC' && e.isFile()) found.push(full)
+      else if (e.isDirectory() && ((part === 0 && e.name === 'Versions') ||
+        (part === 1 && /^(?:[0-9]+(?:\.[0-9]+)*|[A-Z]|Current)$/.test(e.name)))) findFramework(full, level + 1, found)
+    }
+  }
+  const control = 'ROLI Airwave Control.app'
   for (const [dir, shown, apps] of roots) {
+    const visit = (name) => {
+      const base = dir + '/' + name, found = []
+      if (apps && name === control) findFramework(base, 0, found)
+      find(base, 1, found)
+      out.push({ path: shown + '/' + name, libs: found.map((f) => shown + f.slice(dir.length)) })
+    }
+    // The general scan can exhaust its entry budget in one unrelated app.
+    // Give the known service first priority, without following a bundle alias.
+    let checkedControl = false
+    if (apps && typeof fs.lstatSync === 'function' && out.length < WALK.candidates && budget > 0 && now() <= deadline) {
+      budget--
+      try { checkedControl = fs.lstatSync(dir + '/' + control).isDirectory() } catch (_e) { /* absent or unreadable */ }
+      if (checkedControl) visit(control)
+    }
     for (const e of list(dir, () => out.length >= WALK.candidates)) {
       if (!e.isDirectory() || !WORDS.test(e.name) || (apps && !/\.app$/i.test(e.name))) continue
-      const found = []
-      find(dir + '/' + e.name, 1, found)
-      const base = shown + '/' + e.name
-      out.push({ path: base, libs: found.map((f) => shown + f.slice(dir.length)) })
+      if (!checkedControl || e.name !== control) visit(e.name)
     }
   }
   return out
 }
 
-const macMajor = (release) => {
-  const d = parseInt(String(release), 10)
-  return Number.isInteger(d) && d >= 20 ? String(d <= 24 ? d - 9 : d + 1) : null   // Darwin 24 = macOS 15, Darwin 25 = macOS 26
+const macMajor = (release, productVersion) => {
+  // Electron reports the product version. A kernel version alone is not a
+  // reliable way to predict a new macOS release.
+  const major = v => typeof v === 'string' && /^\d{2}(?:\.\d{1,3}){0,2}$/.test(v) ? Number(v.split('.')[0]) : null
+  const product = major(productVersion)
+  if ((product >= 11 && product <= 15) || product >= 26) return String(product)
+  const d = major(release)
+  return d >= 20 && d <= 24 ? String(d - 9) : d === 25 ? '26' : null
 }
 
 // Anything that is not one of the known shapes is dropped; a missing or malformed section is
@@ -234,7 +327,7 @@ function sanitizeDiagnostics(d, user = '') {
   const clean = (list, one, cap) => (Array.isArray(list) ? list.slice(0, cap).map(one).filter(Boolean) : null)
   const bad = (s) => !!user && String(s).toLowerCase().includes(String(user).toLowerCase())
   const src = d && typeof d === 'object' ? d : {}
-  const name = (v) => (typeof v === 'string' && PROC_NAME.test(v) && WORDS.test(v) && !bad(v) ? v : null)
+  const name = (v) => (typeof v === 'string' && PROC_NAME.test(v) && trackingName(v) && !bad(v) ? v : null)
   const place = (v) => (typeof v === 'string' && v.length < 240 && SYSTEM_PATH.test(v) && noDots(v) && !bad(v) ? v : null)
   return {
     os: src.os === 'mac' || src.os === 'windows' ? src.os : 'other',
@@ -253,7 +346,8 @@ function sanitizeDiagnostics(d, user = '') {
 }
 
 // Runs the probes for this platform. Each one fails alone: its section is then null.
-async function collectDiagnostics({ execFile, fs, platform = process.platform, release = '', user = '', env = process.env, now = Date.now }) {
+async function collectDiagnostics({ execFile, fs, includeInstalled = false, platform = process.platform, release = '', user = '', env = process.env, now = Date.now,
+  getSystemVersion = () => process.getSystemVersion?.() }) {
   const run = (file, args, servicePage = false) => new Promise((resolve) => {
     try {
       execFile(file, args, { timeout: PROBE_MS, maxBuffer: 1024 * 1024, windowsHide: true, encoding: 'utf8' },
@@ -267,10 +361,12 @@ async function collectDiagnostics({ execFile, fs, platform = process.platform, r
   const raw = { os: 'other', macos: null, extensions: null, processes: null, installed: null, services: null }
   if (platform === 'darwin') {
     raw.os = 'mac'
-    raw.macos = macMajor(release)
+    let version
+    try { version = getSystemVersion() } catch (_e) { /* allow a known kernel fallback */ }
+    raw.macos = macMajor(release, version)
     raw.extensions = await guard(async () => { const t = await run('/usr/bin/systemextensionsctl', ['list']); return t === null ? null : parseExtensions(t) })
     raw.processes = await guard(async () => { const t = await run('/bin/ps', ['-axo', 'comm=']); return t === null ? null : parseProcessNames(t) })
-    raw.installed = await guard(async () => findCandidates({ fs, now }))
+    if (includeInstalled === true) raw.installed = await guard(async () => findCandidates({ fs, now }))
   } else if (platform === 'win32') {
     raw.os = 'windows'
     const sys = path.win32.join(env.SystemRoot || 'C:\\Windows', 'System32')
@@ -296,4 +392,4 @@ async function collectDiagnostics({ execFile, fs, platform = process.platform, r
   return sanitizeDiagnostics(raw, user)
 }
 
-module.exports = { sanitize, helperPath, createAirwaveBridge, collectDiagnostics, sanitizeDiagnostics, parseExtensions, parseProcessNames, parseTasklist, parseServices, findCandidates, macMajor }
+module.exports = { sanitize, helperPath, createAirwaveBridge, trackingServices, collectDiagnostics, sanitizeDiagnostics, parseExtensions, parseProcessNames, parseTasklist, parseServices, findCandidates, macMajor }

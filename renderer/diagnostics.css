@@ -13,3 +13,50 @@
 }
 .diagnostics-dialog .support-actions { margin-top: 24px; }
 @media (max-width: 600px) { .diagnostics-dialog pre { font-size: 14px; padding: 12px; } }
+
+#helpStatus:empty { display: none; }
+#setHelp .setting-text, #helpStatus { overflow-wrap: anywhere; }
+dialog.bug-dialog { overscroll-behavior: contain; scroll-padding-top: 84px; }
+.bug-dialog .diagnostics-heading { align-items: center; margin-bottom: 16px; }
+.bug-dialog h2 { margin: 0; }
+.bug-dialog label { display: block; font-size: 16px; font-weight: 600; }
+.bug-dialog #bugHint { margin: 3px 0 10px; }
+.bug-dialog textarea {
+  display: block; width: 100%; margin: 0; min-height: 72px; resize: vertical; box-sizing: border-box;
+  background: var(--bg-deep); color: var(--text); padding: 11px 13px;
+  border: 1px solid var(--muted); border-radius: var(--radius-sm); font: 16px/1.45 var(--font); user-select: text;
+}
+.bug-dialog textarea[aria-invalid="true"] { border-color: var(--danger, var(--text)); }
+.bug-dialog textarea:focus-visible, .bug-dialog input:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.bug-dialog .bug-opt { display: flex; align-items: center; min-height: 46px; gap: 10px; font-weight: 500; cursor: pointer; }
+.bug-dialog .bug-opt input { margin: 0; width: 19px; height: 19px; flex: none; accent-color: var(--accent); }
+.bug-dialog #bugDetails { white-space: pre-line; color: var(--muted); font-size: 14px; margin: 0 0 12px; }
+.bug-dialog p { margin: 10px 0; overflow-wrap: anywhere; }
+.bug-dialog .bug-note { font-size: 14px; color: var(--muted); }
+.bug-dialog .bug-note strong { color: var(--text); user-select: text; }
+.bug-dialog .support-actions { gap: 8px; margin-top: 16px; }
+.bug-dialog .support-actions button { min-height: 44px; padding: 10px 14px; flex: 1 1 auto; }
+.bug-dialog #bugStatus { color: var(--accent-2); margin: 12px 0 0; }
+.bug-dialog #bugStatus:empty { margin: 0; }
+@media (max-height: 540px), (max-width: 430px) {
+  #bugDialog[open] { --dp-x: 16px; --dp-y: 16px; max-height: calc(100dvh - 20px - var(--sat, 0px)); }
+  .bug-dialog .diagnostics-heading { margin-bottom: 6px; }
+  #bugDialog h2 { font-size: 23px; }
+  .bug-dialog #bugMessage { height: 88px; }
+}
+@media (min-width: 554px) and (max-height: 540px) {
+  #bugDialog[open] {
+    --dp-x: 18px; --dp-y: 10px;
+    width: min(776px, calc(100vw - 24px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)));
+    max-width: 100%; max-height: calc(100dvh - 16px - var(--sat, 0px));
+    padding: var(--dp-y) var(--dp-x) max(12px, var(--sab, 0px));
+    scroll-padding-top: 68px;
+  }
+  .bug-dialog .bug-fields { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 20px; }
+  #bugDialog .bug-note { margin: 0; line-height: 1.35; }
+  #bugDialog .diagnostics-heading { padding-bottom: 3px; margin-bottom: 3px; }
+  .bug-dialog #bugDetails { margin-bottom: 6px; }
+  .bug-dialog #bugHint { line-height: 1.35; margin-bottom: 6px; }
+  .bug-dialog .support-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 8px; }
+  #bugDialog .support-actions button { min-width: 0; min-height: 44px; padding: 8px; overflow-wrap: anywhere; justify-content: center; }
+}

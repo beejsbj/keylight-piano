@@ -272,7 +272,7 @@ async function main() {
   const paired = src.slice(src.indexOf('const pair = '), src.indexOf('// With a light service,'))
   const fed = []
   const ctx = vm.createContext({ deviceSupport: { feed: (d, id) => fed.push([...d, id]) }, performanceControls: { send() {}, panic() {} }, settings: { expression: true, bendRange: 48, kbPair: {}, kbZero: 48 }, setup: { open: false, pressOf: new Map() }, rawLogged: 0, kbBase: () => 48,
-    routeToJam: () => false, jamUi: null, mpeFor: () => ({ feed() {}, bendRangeFor: () => null }),
+    IS_NATIVE_HOST: false, routeToJam: () => false, jamUi: null, mpeFor: () => ({ feed() {}, bendRangeFor: () => null }),
     saveSettings() {}, midiInput: { id: 'l' }, midiInput2: { id: 'r' }, handleNoteOn() {}, handleNoteOff() {}, setPolyPressure() {}, setSustain() {}, logMidi() {}, logExpr() {}, logRaw() {}, setBend() {}, setPressure() {}, setSlide() {}, stopAll() {}, console: { log() {} } })
   vm.runInContext(single + paired, ctx)
   const msgs = [[0x90, 50, 100], [0x80, 50, 0], [0xb0, 64, 127], [0xa0, 50, 30], [0xd0, 40], [0xe0, 0, 64], [0xb0, 1, 9], [0xf8]]

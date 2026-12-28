@@ -21,7 +21,7 @@ test('one ROLI or LUMI choice; old ids map onto the new ones', async () => {
   assert.equal(P.profileById('screen').keys, null)
   // the PartyKeys card: Automatic keys, lights on (beta), a connect step like any keyboard, and the lights wording stays beta until the hardware test
   const party = P.profileById('partykeys')
-  assert.deepEqual([party.keys, party.lights, party.detail], [0, true, 'Lights: beta'])
+  assert.deepEqual([party.keys, party.lights, party.detail], [0, true, 'Check with Test lights'])
   assert.deepEqual(P.stepsFor('partykeys'), ['pick', 'connect', 'ready'])
   assert.equal(P.normalizeChoice('partykeys'), 'partykeys')
   assert.doesNotMatch(party.sub + party.detail, /[—–]/, 'no em dash in the card')
@@ -109,7 +109,7 @@ test('keyboard words from keyboardInfo()', async () => {
   assert.match(F.connectCopy('midi', { ios: true }).copy, /Bluetooth/)
 })
 
-test('device rows: connect, spinner, 8 s timeout, identify twins', async () => {
+test('device rows: connect, pairing prompt, 25 s timeout, identify twins', async () => {
   const F = await load('setup-flow.js')
   const dev = (state, extra = {}) => ({ id: 'a', name: 'LUMI Keys 1', state, ...extra })
   assert.equal(F.rowView(dev('found')).action, 'connect')
@@ -117,6 +117,11 @@ test('device rows: connect, spinner, 8 s timeout, identify twins', async () => {
   const tapped = F.rowView(dev('found'), { since: 1000, now: 3000 })
   assert.ok(tapped.busy && !tapped.action, 'a tap shows a spinner at once, before the device answers')
   assert.ok(F.rowView(dev('connecting'), { since: 1000, now: 5000 }).busy)
+  assert.equal(F.CONNECT_TIMEOUT_MS, 25000)
+  const pairing = F.rowView(dev('connecting'), { since: 1000, now: 9000 })
+  assert.ok(pairing.busy && !pairing.action)
+  assert.match(pairing.status, /tap Pair/)
+  assert.ok(F.rowView(dev('connecting'), { since: 1000, now: 25999 }).busy)
   const late = F.rowView(dev('connecting'), { since: 1000, now: 1000 + F.CONNECT_TIMEOUT_MS })
   assert.equal(late.button, 'Try again'); assert.equal(late.tone, 'warn')
   assert.equal(F.rowView(dev('connected'), { since: 1000, now: 99999 }).tone, 'ok', 'connected beats the timeout')

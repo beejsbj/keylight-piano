@@ -19,6 +19,66 @@ const deferred = () => {
   return { promise, resolve, reject }
 }
 
+test('Airwave QA reports a failed launch promptly and removes its isolated profile and fake sensor files', () => {
+  const { spawnSync } = require('node:child_process')
+  const { mkdtempSync, readdirSync, rmSync } = require('node:fs')
+  const root = mkdtempSync(join(require('node:os').tmpdir(), 'qa shutdown-'))
+  try {
+    const result = spawnSync(process.execPath, [join(__dirname, 'qa-airwave-ui.js'), join(root, 'shots')], {
+      env: { ...process.env, TMPDIR: root, TMP: root, TEMP: root, QA_APP: join(root, 'missing-test-app') },
+      encoding: 'utf8', timeout: 8000
+    })
+    assert.ifError(result.error)
+    assert.equal(result.status, 1)
+    assert.match(result.stderr, /ENOENT/)
+    assert.deepEqual(readdirSync(root), ['shots'])
+  } finally { rmSync(root, { force: true, recursive: true }) }
+})
+
+test('a late close from a cancelled song retry cannot dismiss the next confirmation or steal its focus', async () => {
+  const dlg = new EventTarget()
+  const pending = [], focused = [], warnings = []
+  const focusable = id => ({ focus() { focused.push(id) } })
+  const controls = { confirmDialog: dlg, confirmTitle: {}, confirmText: {},
+    confirmOk: focusable('ok'), confirmCancel: focusable('cancel') }
+  const opener = { ...focusable('opener'), isConnected: true, getClientRects: () => [{}] }
+  const document = { activeElement: opener, querySelector: () => dlg.open ? dlg : null }
+  dlg.showModal = () => { assert.ok(!dlg.open); dlg.open = true }
+  dlg.close = () => { dlg.open = false; pending.push(() => dlg.dispatchEvent(new Event('close'))) }
+  const retry = new AbortController()
+  const ask = vm.runInNewContext(cut(read('renderer/app.js'), 'function askConfirm(', '// What to try when no keyboard') + '\naskConfirm', {
+    document, screen: 'search', $: id => controls[id],
+    songRequests: { cancel: () => retry.abort() },
+    haptic: warning => warnings.push(warning), status() {},
+    restoreScreenFocus(entry) { focused.push(entry.screen) }
+  })
+  const failed = ask('Open failed', 'Try again', 'Retry', false, retry.signal)
+  assert.deepEqual(focused, ['ok'])
+  const deleting = ask('Remove song?', 'This removes it.', 'Remove')
+  assert.equal(await failed, false)
+  assert.deepEqual(focused, ['ok', 'cancel'])
+  assert.deepEqual(warnings, ['warning'])
+  pending.shift()()
+  assert.ok(dlg.open)
+  assert.equal(controls.confirmOk.textContent, 'Remove')
+  assert.equal(await ask('Another request', 'Ignored'), false)
+  controls.confirmOk.onclick()
+  assert.equal(await deleting, true)
+  assert.equal(focused.at(-1), 'opener')
+  assert.equal(controls.confirmCancel.onclick, null)
+  opener.isConnected = false
+  const closing = ask('Delete?', 'Details')
+  pending.shift()()
+  assert.ok(dlg.open)
+  dlg.close() // Escape
+  pending.shift()()
+  assert.equal(await closing, false)
+  assert.equal(focused.at(-1), 'search')
+  assert.equal(await ask('Failed', '', 'Retry', false, retry.signal), false)
+  assert.equal(pending.length, 0)
+  assert.equal(dlg.open, false)
+})
+
 test('repeated Electron closes wait for the renderer save and download', async () => {
   const busy = deferred(), save = deferred(), download = deferred()
   const win = new EventEmitter()
@@ -232,6 +292,80 @@ test('Reduce Motion Results lights the last key once without starting rail or sc
   assert.equal(result.finished, true)
 })
 
+test('Airwave packaging leaves the original product and user profile alone', () => {
+  const { airwaveManifest } = require('./airwave-package.cjs')
+  const original = Object.freeze({ productName: 'Keylight', main: 'main.js', version: '1.2.3' })
+  const tester = airwaveManifest(original)
+  assert.equal(original.productName, 'Keylight')
+  assert.equal(original.keylightBuild, undefined)
+  assert.equal(tester.main, original.main)
+  assert.equal(tester.version, original.version)
+  assert.equal(tester.productName, 'Keylight Airwave Test')
+  assert.equal(tester.keylightBuild.profile, 'keylight-airwave-test-v2')
+  assert.equal(tester.keylightBuild.airwave, true)
+  assert.match(read('scripts/package.sh'), /--airwave\) ZIP_ONLY=1; AIRWAVE_TEST=1/)
+})
+
+test('the previous tester ZIP survives failed creation, verification and helper checks', { skip: process.platform === 'win32' }, () => {
+  // Exercise the real packaging sequence with local substitutes for Apple tools.
+  const fs = require('node:fs')
+  const { spawnSync } = require('node:child_process')
+  const script = cut(read('scripts/package.sh'), 'DIST="$ROOT/dist"', 'ARCHS=')
+  const setup = `
+    set -euo pipefail
+    # A worker's zsh startup can put system tools before the inherited PATH.
+    # Select and verify both substitutes inside the shell that runs the test.
+    export PATH="$PWD:$TEST_PATH"
+    hash -r
+    for tool in ditto codesign; do
+      [[ "$(command -v "$tool")" -ef "$PWD/$tool" ]] || { echo "Wrong $tool in fixture" >&2; exit 1; }
+    done
+    export ROOT=$PWD STAGE="$PWD/work" PKG="$PWD/package" RES="$PWD/resources"
+    export NAME='Keylight Airwave Test' VERSION=1 HAVE_HELPER=1 HELPER_REL=helper
+    mkdir -p "$RES" "$STAGE"
+    printf '%s\\n' '#!/bin/sh' 'test "$1" = --abi || exit 1' 'echo abi >> "$ROOT/steps"' 'if [ "$FAIL" = layout ]; then echo "{}"; else echo "{\\"hand\\":1084,\\"digit\\":184,\\"bone\\":44,\\"trackingEvent\\":48,\\"message\\":20,\\"deviceInfo\\":60}"; fi' > "$RES/$HELPER_REL"
+    chmod +x "$RES/$HELPER_REL"
+  `
+  // Use external commands like the real tools. An early return from a zsh
+  // function under errexit can bypass the caller's EXIT trap.
+  const ditto = `#!/bin/sh
+      set -eu
+      for arg in "$@"; do dest=$arg; done
+      if [ "$1" = -c ]; then
+        echo create >> "$ROOT/steps"
+        printf 'new zip' > "$dest"
+        [ "$FAIL" != create ] || exit 1
+      else
+        echo unpack >> "$ROOT/steps"
+        dir="$dest/$NAME-$VERSION/$NAME.app/Contents/Resources"
+        mkdir -p "$dir"
+        cp "$RES/$HELPER_REL" "$dir/$HELPER_REL"
+        if [ "$FAIL" = changed ]; then echo '#' >> "$dir/$HELPER_REL"; fi
+      fi
+  `
+  for (const fail of ['create', 'verify', 'changed', 'layout', 'none']) {
+    const root = fs.mkdtempSync(join(require('node:os').tmpdir(), 'keylight zip '))
+    try {
+      const archive = 'Keylight Airwave Test-1-mac.zip'
+      const dist = join(root, 'dist'), zip = join(dist, archive)
+      fs.mkdirSync(dist)
+      fs.writeFileSync(zip, 'working zip')
+      fs.writeFileSync(join(root, 'ditto'), ditto, { mode: 0o700 })
+      fs.writeFileSync(join(root, 'codesign'), '#!/bin/sh\necho verify >> "$ROOT/steps"\n[ "$FAIL" != verify ]\n', { mode: 0o700 })
+      const r = spawnSync(process.platform === 'darwin' ? '/bin/zsh' : '/bin/bash', ['-c', setup + script], {
+        cwd: root, env: { FAIL: fail, TEST_PATH: process.env.PATH, HOME: root }, encoding: 'utf8'
+      })
+      assert.ifError(r.error)
+      assert.equal(r.status === 0, fail === 'none', fail + ' ' + r.stderr)
+      const steps = ['create', 'unpack', 'verify', 'verify', 'abi']
+      const reached = { create: 1, verify: 3, changed: 4, layout: 5, none: 5 }
+      assert.deepEqual(fs.readFileSync(join(root, 'steps'), 'utf8').trim().split('\n'), steps.slice(0, reached[fail]), fail)
+      assert.deepEqual(fs.readdirSync(dist), [archive], 'no partial packages')
+      assert.equal(fs.readFileSync(zip, 'utf8'), fail === 'none' ? 'new zip' : 'working zip', fail)
+    } finally { fs.rmSync(root, { force: true, recursive: true }) }
+  }
+})
+
 test('archive command replaces the existing zip only after the temporary archive succeeds', () => {
   const script = read('scripts/sign-mac.sh')
   assert.match(script, /^set -euo pipefail$/m)
@@ -240,12 +374,68 @@ test('archive command replaces the existing zip only after the temporary archive
   assert.match(script, /trap .*rm -f "\$OUT_TMP".* EXIT/)
 })
 
+test('only the most recent song request can commit, including non-cancellable reads and late failures', async () => {
+  const { createSongRequests } = await import('../renderer/songloader.js')
+  const starts = [], failures = [], first = deferred(), second = deferred()
+  const requests = createSongRequests((kind, err) => { failures.push([kind, err.message]); return false })
+  const start = value => { starts.push(value) }
+  let signal
+  const old = requests.open('song', s => { signal = s; return first.promise }, start)
+  const saved = requests.open('saved song', () => second.promise, start)
+  assert.equal(signal.aborted, true)
+  first.resolve('slow song')
+  assert.equal(await old, false)
+  assert.equal(await requests.open('lesson', () => 'lesson', start), true)
+  second.reject(new Error('late read'))
+  assert.equal(await saved, false)
+  assert.deepEqual(starts, ['lesson'])
+  assert.deepEqual(failures, [])
+
+  const left = deferred()
+  const piece = requests.open('piece', () => left.promise, start)
+  requests.cancel()
+  left.resolve('left the screen')
+  assert.equal(await piece, false)
+  assert.deepEqual(starts, ['lesson'])
+})
+
+test('retry reads the same song exactly once, and leaving during a prompt cancels the retry', async () => {
+  const { createSongRequests } = await import('../renderer/songloader.js')
+  const starts = [], prompts = [], choice = deferred()
+  let reads = 0
+  const requests = createSongRequests((kind, error, signal) => {
+    prompts.push({ kind, error, signal })
+    return prompts.length === 1 ? true : choice.promise
+  })
+  const start = value => starts.push(value)
+  assert.equal(await requests.open('game', async () => {
+    if (++reads === 1) throw new Error('unavailable')
+    return 'game'
+  }, start), true)
+  assert.equal(reads, 2)
+  assert.equal(prompts[0].kind, 'game')
+  const attempt = requests.open('saved song', () => { throw new Error('read') }, start)
+  await turn()
+  assert.equal(prompts[1].kind, 'saved song')
+  requests.cancel()
+  assert.equal(prompts[1].signal.aborted, true)
+  choice.resolve(true)
+  assert.equal(await attempt, false)
+  assert.equal(prompts.length, 2)
+  assert.deepEqual(starts, ['game'])
+})
+
 test('import actions report failures and a storage error does not prevent the library from refreshing', async () => {
   const app = read('renderer/app.js')
-  const messages = [], refreshed = []
+  const messages = [], refreshed = [], failures = []
+  const { createSongRequests } = await import('../renderer/songloader.js')
+  const { removedSongKeys } = await import('../renderer/practice-bests.js')
   const ctx = vm.createContext({
+    removedSongKeys, createSongRequests, retryPlayerLoad: () => assert.fail('Unexpected retry'),
+    IS_IOS: true, pendingRecording: null,
     THIS_COMPUTER: 'this device', SETTINGS_WRITE_ERROR: 'Storage unavailable',
-    recordDiagnosticFailure() {}, showSettingsStorageError: (msg) => messages.push(msg),
+    recordDiagnosticFailure(scope, operation, error) { failures.push([scope, operation, error.message]) },
+    showSettingsStorageError: (msg) => messages.push(msg),
     status: (msg) => messages.push(msg), premium: () => false,
     openPaywall: async () => { throw new Error('purchase service unavailable') },
     getImported: async () => null, askConfirm: async () => true, deleteImported: async () => {},
@@ -253,8 +443,11 @@ test('import actions report failures and a storage error does not prevent the li
     loadImportedLibrary: async () => { refreshed.push('library'); if (refreshed.length === 1) throw new Error('library unavailable') },
     renderRecent: () => refreshed.push('recent')
   })
-  Object.defineProperty(ctx, 'localStorage', { get() { throw new Error('storage denied') } })
+  // Throw at Object.keys(storage). A throwing getter on a VM global can
+  // report "localStorage is not defined" instead of the storage failure.
+  ctx.localStorage = new Proxy({}, { ownKeys() { throw new Error('storage denied') } })
   const actions = vm.runInContext(
+    cut(app, 'const songRequests =', 'let libraryReadFailed =') +
     cut(app, 'async function openImportSheet()', 'function showImportSheet()') +
     cut(app, 'async function openImported(', 'async function openFile(') +
     cut(app, 'async function removeImportedSong(', 'function openItem(') +
@@ -265,6 +458,10 @@ test('import actions report failures and a storage error does not prevent the li
   await actions.removeImportedSong({ file: 'imported:old', id: 'old', title: 'Old' })
   assert.match(messages[0], /purchase service unavailable/)
   assert.match(messages[2], /library unavailable/)
+  assert.deepEqual(failures, [
+    ['Storage', 'Refresh saved songs', 'library unavailable'],
+    ['Storage', 'Remove saved song progress', 'storage denied']
+  ])
   assert.equal(messages[3], 'Storage unavailable')
   assert.deepEqual(refreshed, ['library', 'library', 'recent'])
 })

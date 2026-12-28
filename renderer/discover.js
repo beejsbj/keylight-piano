@@ -23,7 +23,7 @@ export function crossedGoal(secondsBefore, secondsAfter, goalMin) {
 }
 
 // Names that are not people: they are not offered as composers
-const NOT_COMPOSERS = new Set(['Exercise', 'Imported', 'Recording', ''])
+const NOT_COMPOSERS = new Set(['Exercise', 'Imported', 'Recording', 'Keylight Originals', ''])
 
 /** The levels that songs actually have, easiest first (levelOrder is the app's own ordering). */
 export function levelsPresent(songs, levelOrder) {
@@ -77,7 +77,8 @@ const str = (v) => (typeof v === 'string' ? v : '')
 /**
  * A saved filter made safe: each field is a value the library has, else ''. Old saved filters had only level and
  * composer; anything unknown, missing or of the wrong type is dropped. `have` may list the values on offer
- * ({ eras, moods, lengths }); without it the built-in vocabularies decide.
+ * ({ eras, moods, lengths }); without it the built-in vocabularies decide. `have.fits`: there is a keyboard to fit songs on, so
+ * `fits` ('yes': only songs that fit it) may stay on. `have.originals`, `have.mine`: the same for our own pieces and "My level".
  */
 export function cleanFilter(f, levels, composers, have = {}) {
   const o = f && typeof f === 'object' ? f : {}
@@ -87,26 +88,45 @@ export function cleanFilter(f, levels, composers, have = {}) {
     composer: composers.some((c) => c.name === o.composer) ? o.composer : '',
     era: eras.includes(o.era) ? o.era : '',
     mood: moods.includes(o.mood) ? o.mood : '',
-    length: lengths.includes(o.length) ? o.length : ''
+    length: lengths.includes(o.length) ? o.length : '',
+    ...(o.fits === 'yes' && have.fits ? { fits: 'yes' } : {}),
+    ...(o.originals === 'yes' && have.originals ? { originals: 'yes' } : {}),
+    ...(o.mine === 'yes' && have.mine && !levels.includes(o.level) ? { mine: 'yes' } : {})      // one level chosen by hand wins over "My level"
   }
 }
 
 /** How many filters are on. */
-export function filterCount(f) { return f ? ['level', 'composer', 'era', 'mood', 'length'].filter((k) => str(f[k])).length : 0 }
+export function filterCount(f) { return f ? ['level', 'composer', 'era', 'mood', 'length', 'fits', 'originals', 'mine'].filter((k) => str(f[k])).length : 0 }
+/** How many of them were chosen in the filter panel (the one-tap ones show their own state). */
+export function panelFilterCount(f) { return filterCount({ ...f, fits: '', originals: '', mine: '' }) }
 
 /** The filter as it is stored: level and composer always (the older shape), the newer fields only when set. */
 export function storableFilter(f) {
   const o = { level: str(f && f.level), composer: str(f && f.composer) }
-  for (const k of ['era', 'mood', 'length']) if (str(f && f[k])) o[k] = f[k]
+  for (const k of ['era', 'mood', 'length', 'fits', 'originals', 'mine']) if (str(f && f[k])) o[k] = f[k]
   return o
 }
 
-/** Keep the songs that pass every filter ('' or missing means any). secondsOf(song) is needed only for the length filter. */
-export function applyFilter(songs, f, secondsOf) {
+export const ORIGINALS = 'Keylight Originals'
+/**
+ * "My level": two neighbouring levels. It starts from the setup answer (new or none: the first two, some: the third and fourth, experienced:
+ * the fifth and sixth) and moves up as soon as a song at the upper one, or harder, has all its stars. done(song): it has them.
+ */
+export function myLevels(levelOrder, experience, songs = [], done = () => false) {
+  let at = experience === 'experienced' ? 4 : experience === 'some' ? 2 : 0
+  for (const s of songs) { const i = levelOrder.indexOf(s.level); if (i > at && done(s)) at = i }
+  at = Math.max(0, Math.min(at, levelOrder.length - 2))
+  return levelOrder.slice(at, at + 2)
+}
+
+/** Keep the songs that pass every filter ('' or missing means any). secondsOf(song) is needed only for the length filter, fits(song) only for the keyboard one, mine (the levels) only for "My level". */
+export function applyFilter(songs, f, secondsOf, fits, mine = []) {
   const g = f || {}
   return songs.filter((s) =>
     (!g.level || s.level === g.level) && (!g.composer || s.artist === g.composer) && (!g.era || s.era === g.era) &&
-    (!g.mood || moodsOfSong(s).includes(g.mood)) && (!g.length || (secondsOf ? lengthBucket(secondsOf(s)) === g.length : false)))
+    (!g.mood || moodsOfSong(s).includes(g.mood)) && (!g.length || (secondsOf ? lengthBucket(secondsOf(s)) === g.length : false)) &&
+    (g.fits !== 'yes' || (fits ? fits(s) : false)) && (g.originals !== 'yes' || s.artist === ORIGINALS) &&
+    (g.mine !== 'yes' || (!!s.level && mine.includes(s.level))))
 }
 
 /** Lower case, accents and punctuation removed: "Dvořák" and "dvorak", "Für Elise" and "fur elise" are the same. */
@@ -118,6 +138,14 @@ export function fold(text) {
 }
 /** The words of a typed search, folded. */
 export function searchWords(query) { const q = fold(query); return q ? q.split(' ') : [] }
+
+// Activity lists keep their teaching order. Match all the words, just as
+// in the song catalogue, including words split between title and subtitle.
+export function matchesActivity(item, words) {
+  if (!words.length) return true
+  const text = fold([item.title || item.name, item.sub].join(' '))
+  return words.every(word => text.includes(word))
+}
 
 // Each song's folded text is built once and kept until a field that feeds it changes
 const searchCache = new WeakMap()
@@ -155,6 +183,9 @@ export function searchSongs(songs, query, levelName) {
 
 /** The composers to show as quick picks: the n with most pieces. */
 export function topComposers(songs, n = 8) { return composersOf(songs).slice(0, n) }
+
+/** What stands under a cover: "Best 86%, Easy" once it has a score, else "Easy"; your own songs have no level. */
+export function levelLine(name, best) { return [best > 0 ? `Best ${best}%` : '', name].filter(Boolean).join(', ') }
 
 /** "42 songs", "1 song", "No songs". */
 export function countLabel(n) { return n === 0 ? 'No songs' : n === 1 ? '1 song' : n + ' songs' }

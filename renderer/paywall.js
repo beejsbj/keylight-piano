@@ -7,9 +7,14 @@ const PRIVACY = 'https://keylightpiano.app/privacy'
 const PLAN_ORDER = ['yearly', 'monthly', 'lifetime']
 const PLAN_NAMES = { yearly: 'Yearly', monthly: 'Monthly', lifetime: 'Lifetime' }
 
+function offer(product) {
+  if (!product?.period || !product.introEligible || !product.introText) return ''
+  return product.introText.replace(/^(\d+) days? free$/, '$1-day trial')
+}
+
 export function premiumStatusText(status) {
   if (!status.active) return 'Not active'
-  if (status.lifetime) return 'Lifetime access'
+  if (status.lifetime) return status.willRenew ? 'Lifetime access. Your subscription still renews.' : 'Lifetime access'
   if (status.inGrace) return 'Check your subscription payment'
   if (!status.expires) return 'Active'
   const date = new Date(status.expires).toLocaleDateString(undefined, { dateStyle: 'medium' })
@@ -59,23 +64,24 @@ export function mountPremium() {
 
   function renderSelection() {
     const product = products.find((p) => p.plan === selected)
-    const intro = product?.introEligible && product.introText
+    const intro = offer(product)
     plans.disabled = busy || loading
     buy.hidden = !product
     buy.disabled = busy || loading
-    buy.textContent = intro ? 'Continue' : product?.plan === 'lifetime' ? 'Buy lifetime access' : 'Subscribe'
+    buy.textContent = /-day trial$/.test(intro) ? 'Start ' + intro
+      : product?.plan === 'lifetime' ? 'Buy lifetime access' : 'Subscribe'
     explanation.hidden = !product
     if (!product) return
     const price = product.period ? `${product.price} per ${product.period}` : `${product.price} once`
     explanation.replaceChildren()
     const terms = document.createElement('p')
     terms.textContent = product.period
-      ? `${intro ? intro + ', then ' : ''}${price}. Your subscription renews automatically unless you cancel at least 24 hours before it ends. Manage or cancel in your account settings.`
+      ? `${intro ? intro + ', then ' : ''}${price}. Renews automatically. To avoid a charge, cancel in your account settings at least 24 hours before the period ends.`
       : `${price}. Includes lifetime access.`
     explanation.append(terms)
     if (product.period) {
       const founder = document.createElement('p')
-      founder.textContent = 'Founder price: you keep this price while you stay subscribed'
+      founder.textContent = 'You keep your launch price while you stay subscribed.'
       explanation.append(founder)
     }
   }
@@ -104,6 +110,7 @@ export function mountPremium() {
       const label = document.createElement('label')
       const radio = document.createElement('input')
       radio.type = 'radio'
+      radio.id = 'premiumPlan-' + product.plan
       radio.name = 'premiumPlan'
       radio.checked = selected === product.plan
       radio.onchange = () => { selected = product.plan; renderSelection() }
@@ -111,7 +118,8 @@ export function mountPremium() {
       name.textContent = PLAN_NAMES[product.plan]
       const price = document.createElement('span')
       const billed = product.period ? `${product.price} per ${product.period}` : `${product.price} once`
-      price.textContent = product.introEligible && product.introText ? `${product.introText}, then ${billed}` : billed
+      const intro = offer(product)
+      price.textContent = intro ? `${intro}, then ${billed}` : billed
       label.append(radio, name, price)
       return label
     }))
@@ -123,8 +131,8 @@ export function mountPremium() {
 
   const pendingText = () => awaitingApproval ? 'Purchase is waiting for approval. You can close this and keep playing.' : ''
 
-  // Each purchase/restore/manage call gets a ticket. releaseBusy() abandons the running one, so its late answer
-  // can't re-enable the buttons or overwrite the message while a newer call is in flight.
+  // Only the matching native reply ends a request. A status push can arrive
+  // before that reply, and the system sheet can hide the page while buying.
   let op = 0
   const begin = () => { setBusy(true); return ++op }
   const current = (ticket) => ticket === op
@@ -132,18 +140,6 @@ export function mountPremium() {
     busy = value
     manage.disabled = restore.disabled = sheetRestore.disabled = value
     renderSelection()
-  }
-
-  // storeBuy/storeRestore have no timeout: if the host never answers (an interrupted purchase
-  // sheet, a dismissed App Store dialog), busy would stay set and every button stay disabled.
-  // A store event or coming back to the app means the answer has landed (or never will): let the
-  // user try again instead of leaving the sheet stuck on "Waiting for purchase…".
-  function releaseBusy() {
-    if (!busy) return
-    op++
-    setBusy(false)
-    message.textContent = pendingText()
-    if (settingMessage.textContent === 'Restoring purchases…') settingMessage.textContent = ''
   }
 
   async function restoreFrom(output) {
@@ -166,9 +162,9 @@ export function mountPremium() {
     message.textContent = 'Waiting for purchase…'
     try {
       const result = await entitlement.buy(selected)
-      awaitingApproval = result === 'pending' && !premium()
       if (!current(ticket)) return
-      if (result === 'purchased' && premium()) message.textContent = ''
+      awaitingApproval = result === 'pending' && !premium()
+      if (result === 'purchased') message.textContent = premium() ? '' : 'Purchase received. Use Restore purchases if access has not appeared yet.'
       else if (result === 'pending' || result === 'cancelled') message.textContent = pendingText()
       else message.textContent = 'Could not complete the purchase. Try again.'
     } catch {
@@ -214,17 +210,11 @@ export function mountPremium() {
   })
   dialog.addEventListener('close', () => { if (!dialog.open) closePaywall() })
   onChange(() => {
-    releaseBusy()   // a store event is the host answering, even if the request never resolved
     renderSettings()
     if (premium()) {
       awaitingApproval = false
       if (dialog.open) closePaywall(true)
     }
-  })
-  // a purchase sheet or an App Store dialog can swallow the answer while the page is hidden:
-  // coming back means the request is no longer worth waiting on
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') releaseBusy()
   })
   open = () => {
     if (dialog.open) return opened.promise
@@ -234,6 +224,9 @@ export function mountPremium() {
     opened = { promise, resolve }
     dialog.showModal()
     if (!busy) {
+      // Re-opening after a network or billing interruption rechecks access.
+      // This never repeats a purchase, restore or subscription change.
+      void entitlement.refresh().catch(() => {})
       selected = null
       products = []
       plans.hidden = true

@@ -466,7 +466,7 @@ export function buildSupportMailto(input) {
   const name = mailSafe(sanitizeText(d.device.name, 40)).replace(/%/g, '') || 'my keyboard'
   const subject = 'Keyboard support: ' + name
   const head = [`Device: ${name}`, `System: ${[d.os.platform, d.os.release, d.os.arch].filter(Boolean).join(' ') || 'unknown'}`, `Keylight: ${d.app.version || 'unknown'}`, '', ...summaryLines(input).map((l) => '- ' + l), '']
-  const tail = 'The full report is ready in Keylight, under Settings, Support my device. Use Share report there and attach the file to this email.'
+  const tail = 'The full report is ready in Keylight, under Settings, Support my device. Copy the report into this email or attach the saved file.'
   const make = (lines) => 'mailto:' + SUPPORT_EMAIL + '?subject=' + encodeURIComponent(mailSafe(subject)) + '&body=' + encodeURIComponent(mailSafe([...lines, tail].join('\n')).replace(/%/g, ''))
   let lines = head
   let url = make(lines)
@@ -922,7 +922,7 @@ export function mountDeviceSupport(ctx) {
   function saveReport() {
     const text = preview()
     ;(ctx.download || downloadFile)(new Blob([text], { type: 'text/plain;charset=utf-8' }), `keylight-device-report-${new Date().toISOString().slice(0, 10)}.txt`)
-    say('dsSendState', 'Save requested. Attach the file to the issue.')
+    say('dsSendState', 'Save requested. Attach the file to your email or public issue.')
   }
   function openIssue() {
     readAbout()
@@ -939,7 +939,9 @@ export function mountDeviceSupport(ctx) {
     let opened
     if (ctx.openLinkAsync) { try { opened = (await ctx.openLinkAsync(url)) !== false } catch (_e) { opened = false } }
     else opened = ctx.openLink(url) !== false
-    say('dsSendState', opened ? 'Your mail app opens with a short description. Attach the shared report to the mail.' : 'No mail app opened. Use Share report or Copy report instead.')
+    say('dsSendState', opened
+      ? 'Send the summary in your email app. For the full report, attach the file or paste a copy. If no app opened, email support@keylightpiano.app.'
+      : 'No email app opened. Use Copy report, then email support@keylightpiano.app.')
     return url
   }
   async function shareReport() {
@@ -1017,6 +1019,10 @@ export function mountDeviceSupport(ctx) {
   $('dsCopy').onclick = copyReport
   $('dsSave').onclick = saveReport
   $('dsIssue').onclick = openIssue
+  const email = $('dsEmail')
+  if (email) { email.hidden = false; email.onclick = emailReport }
+  const copyBtn = $('dsCopy')
+  if (copyBtn) { copyBtn.classList.remove('primary'); copyBtn.classList.add('ghost') }
   for (const b of document.querySelectorAll('[data-device-support]')) b.addEventListener('click', () => open(0))
   if (ios) {
     // no USB on an iPhone or iPad: the section is hidden, and the probe above already stays unasked
@@ -1026,10 +1032,8 @@ export function mountDeviceSupport(ctx) {
     // no hand-tracking sensor reaches a phone or tablet: neither the line about one nor its step hint applies here
     const sensor = $('dsSensorHint'); if (sensor) sensor.remove()
     for (const id of ['dsEmail', 'dsShare', 'dsSendNoteIos']) { const n = $(id); if (n) n.hidden = false }
-    const email = $('dsEmail'), share = $('dsShare'), copyBtn = $('dsCopy')
-    if (email) email.onclick = emailReport
+    const share = $('dsShare')
     if (share) share.onclick = shareReport
-    if (copyBtn) { copyBtn.classList.remove('primary'); copyBtn.classList.add('ghost') }   // one accent: the mail
     say('dsDetectIntro', 'Keylight lists the MIDI ports your device shows and asks each one who it is with the standard identity question. Serial numbers are never read.')
   }
   // choices that need building

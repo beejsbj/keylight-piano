@@ -3,14 +3,14 @@
 //
 // Audio goes through Spotify's Basic Pitch model (Apache-2.0, runs locally with
 // TensorFlow.js), then gets cleaned up for a 24-key keyboard. Title, artist and
-// cover come from the file's tags; if the file has no cover or lyrics, the
-// iTunes Search API (artwork) and LRCLIB (time-synced lyrics) are asked.
-// Nothing is downloaded except that metadata.
+// cover come from the file's tags. Only when the user enables online lookup
+// do we ask for missing artwork or lyrics.
 import { parseSongFile, normalise, decodeText } from './songloader.js'
 import { assignFingering } from './fingering.js'
+import { cleanPartRoles } from './song-parts.js'
 import { arrange, cleanCoverNotes, DIFFICULTIES } from './arranger.js'
 import { MAX_NOTES, MIN_DUR, MAX_SECONDS as MAX_NOTE_SECONDS } from './editor-model.js'
-import { lyricFields, sanitizeLyrics } from './lyrics-model.js'
+import { lyricFields, sanitizeLyrics, importedLyrics, MAX_SYNCED_LINES, validSyncedLine } from './lyrics-model.js'
 import { inflateRaw, InflateError } from './inflate.js'
 
 const MODEL_URL = 'models/basic-pitch/model.json'
@@ -193,8 +193,10 @@ export async function readTags(file) {
     let lyrics = null
     const lyr = (c.lyrics || [])[0]
     if (lyr) {
-      if (lyr.syncText && lyr.syncText.length) lyrics = { synced: lyr.syncText.map((l) => ({ t: (l.timestamp || 0) / 1000, text: l.text })) }
-      else if (lyr.text) lyrics = { plain: lyr.text }
+      if (Array.isArray(lyr.syncText) && lyr.syncText.length && lyr.syncText.length <= MAX_SYNCED_LINES) {
+        lyrics = importedLyrics({ synced: lyr.syncText.map(l => ({ t: (l?.timestamp ?? 0) / 1000, text: l?.text })) })
+      }
+      if (!lyrics && lyr.text) lyrics = importedLyrics({ plain: lyr.text })
     }
     // the length when the file's header states it (no scan of the whole file), so a too-long recording is refused before decoding
     const length = Number(meta.format && meta.format.duration)
@@ -221,10 +223,14 @@ export async function fetchCover(title, artist) {
 export function parseLrc(text) {
   const out = []
   for (const line of String(text).split(/\r?\n/)) {
-    const stamps = [...line.matchAll(/\[(\d+):(\d+(?:\.\d+)?)\]/g)]
-    if (!stamps.length) continue
-    const words = line.replace(/\[[^\]]*\]/g, '').trim()
-    for (const s of stamps) out.push({ t: Number(s[1]) * 60 + Number(s[2]), text: words })
+    let words
+    for (const stamp of line.matchAll(/\[(\d+):(\d+(?:\.\d+)?)\]/g)) {
+      if (out.length >= MAX_SYNCED_LINES) throw new Error('Too many timed lyric lines')
+      words ??= line.replace(/\[[^\[\]]*\]/g, '').trim()
+      const item = { t: Number(stamp[1]) * 60 + Number(stamp[2]), text: words }
+      if (!validSyncedLine(item)) throw new Error('Invalid timestamp or lyric line too long')
+      out.push(item)
+    }
   }
   return out.sort((a, b) => a.t - b.t)
 }
@@ -257,7 +263,7 @@ export async function fetchLyrics(title, artist, duration) {
     }
     if (!hit) return null
     if (hit.syncedLyrics && (!duration || !hit.duration || Math.abs(hit.duration - duration) < 4)) return { synced: parseLrc(hit.syncedLyrics) }
-    if (hit.plainLyrics || hit.syncedLyrics) return { plain: hit.plainLyrics || hit.syncedLyrics.replace(/\[[^\]]*\]/g, '').trim() }
+    if (hit.plainLyrics || hit.syncedLyrics) return importedLyrics({ plain: hit.plainLyrics || hit.syncedLyrics.replace(/\[[^\]]*\]/g, '').trim() })
     return null
   } catch (e) { console.log('IMPORT lyrics lookup failed: ' + e.message); return null }
 }
@@ -480,13 +486,14 @@ export async function importFile(file, opts) {
     const artist = parsed.artist || guess.artist
     song.title = parsed.title || guess.title || song.title
     song.artist = artist || 'Imported'
+    const written = sanitizeLyrics(parsed.lyrics)
     if (opts.lookup) {
-      stage('Finding cover and lyrics', 0.7)
-      ;[song.cover, song.lyrics] = await waitForImport(Promise.all([fetchCover(song.title, artist), fetchLyrics(song.title, artist, song.duration)]), signal)
+      stage(written.length ? 'Finding cover' : 'Finding cover and lyrics', 0.7)
+      ;[song.cover, song.lyrics] = await waitForImport(Promise.all([
+        fetchCover(song.title, artist), written.length ? null : fetchLyrics(song.title, artist, song.duration)
+      ]), signal)
     }
     song.source = 'score'
-    // words written in the file (MIDI lyric events, MusicXML <lyric>) stay with the song; a lookup result does not replace them
-    const written = sanitizeLyrics(parsed.lyrics)
     if (written.length) Object.assign(song, lyricFields(written))
     return song
   }
@@ -555,6 +562,10 @@ export async function importFile(file, opts) {
 
 const DB = 'keylight'
 const STORE = 'songs'
+// A local write can be queued while restore is comparing large recordings.
+// Check the revision inside the final read/write transaction, before any puts.
+let writeRevision = 0
+export const songWriteRevision = () => writeRevision
 function db() {
   return new Promise((resolve, reject) => {
     const req = indexedDB.open(DB, 1)
@@ -571,7 +582,10 @@ const tx = async (mode, fn) => {
     t.oncomplete = () => { d.close(); resolve(out && 'result' in out ? out.result : out) }
     t.onerror = () => { d.close(); reject(t.error) }
     t.onabort = () => { d.close(); reject(t.error || new DOMException('Song transaction aborted', 'AbortError')) }
-    try { out = fn(t.objectStore(STORE)) } catch (error) { t.abort(); d.close(); reject(error) }
+    try {
+      out = fn(t.objectStore(STORE))
+      if (mode === 'readwrite') writeRevision++
+    } catch (error) { t.abort(); d.close(); reject(error) }
   })
 }
 
@@ -636,18 +650,27 @@ export const clipSongText = (song) => (!song || typeof song !== 'object' ? song 
   ...song, title: clipText(song.title), artist: clipText(song.artist), album: clipText(song.album),
   parts: clipParts(song.parts), importNotice: clipText(song.importNotice, IMPORT_NOTICE_MAX)
 })
+// Several saves can land in one clock tick. Older WebViews may lack randomUUID.
+let lastImportTime = 0
+function newImportedId() {
+  const uuid = globalThis.crypto?.randomUUID?.()
+  if (uuid) return 'imp-' + uuid
+  lastImportTime = Math.max(lastImportTime + 1, Date.now())
+  return 'imp-' + lastImportTime.toString(36)
+}
 export function importedRecord(input) {
   const song = clipSongText(input)
-  const id = song.id || ('imp-' + Date.now().toString(36))
+  const id = song.id || newImportedId()
   const coverRaw = cleanCoverRaw(song.coverRaw)
+  const words = sanitizeLyrics(song.lyricWords)
   return {
     id, file: 'imported:' + id, title: song.title, artist: song.artist || '', album: song.album || '',
     notes: song.notes, duration: song.duration, tempo: song.tempo,
-    timeSignature: song.timeSignature || null, parts: song.parts || null, bars: song.bars || null, score: song.score || null, grid: cleanGrid(song.grid),
+    timeSignature: song.timeSignature || null, parts: song.parts || null, partRoles: coverRaw ? null : cleanPartRoles(song.partRoles, song), bars: song.bars || null, score: song.score && !song.score.made ? song.score : null, grid: cleanGrid(song.grid),
     coverRaw, coverArrangement: coverRaw ? cleanCoverArrangement(song.coverArrangement) : null,     // an arrangement means nothing without its notes
     coverModelDifficulty: coverRaw ? cleanCoverModelDifficulty(song.coverModelDifficulty) : null,
-    cover: isSafeCover(song.cover) ? song.cover : null, lyrics: song.lyrics || null, lyricsFromFile: !!song.lyricsFromFile,
-    lyricWords: sanitizeLyrics(song.lyricWords).length ? sanitizeLyrics(song.lyricWords) : null,   // syllable timing; songs saved earlier have none
+    cover: isSafeCover(song.cover) ? song.cover : null, lyrics: importedLyrics(song.lyrics, { preserveTimeKey: !!song.id }), lyricsFromFile: !!song.lyricsFromFile,
+    lyricWords: words.length ? words : null,   // syllable timing; songs saved earlier have none
     audio: song.audio || null,     // a File/Blob is stored as is (no copy into memory)
     importNotice: typeof song.importNotice === 'string' && song.importNotice ? song.importNotice : null,   // the importer's note about this song (shown on its card)
     source: song.source, added: song.added || Date.now(),
@@ -656,18 +679,27 @@ export function importedRecord(input) {
 }
 export async function saveImported(song) {
   const record = importedRecord(song)
-  await tx('readwrite', (store) => store.put(record))
+  // Even a collision with a different session must never overwrite an existing
+  // song. Explicit IDs are used for edits and idempotent native imports.
+  await tx('readwrite', (store) => song.id ? store.put(record) : store.add(record))
   return record
 }
-export async function saveImportedBatch(songs) {
+export async function saveImportedBatch(songs, checkCurrent) {
   const records = songs.map(importedRecord)
-  await tx('readwrite', (store) => { for (const record of records) store.put(record); return records })
+  await tx('readwrite', (store) => {
+    checkCurrent?.()
+    for (const record of records) store.put(record)
+    return records
+  })
   return records
 }
 export const listImported = () => tx('readonly', (s) => s.getAll())
 // songs saved before fingering existed get it on the way out
 export async function getImported(id) {
   const rec = await tx('readonly', (s) => s.get(id))
+  if (Array.isArray(rec?.lyrics?.synced) && rec.lyrics.synced.some(l => l?.t === undefined)) {
+    rec.lyrics = importedLyrics(rec.lyrics) ?? rec.lyrics
+  }
   if (rec && Array.isArray(rec.notes) && rec.notes.some((n) => !n.finger)) assignFingering(rec.notes, { tempo: rec.tempo })
   return rec
 }

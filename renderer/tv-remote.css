@@ -4,8 +4,8 @@
    the canvas on screen instead of the status card, and "hud-idle" must not fade the remote away.
 
    Nothing changes without "tv-on": every .tv-extra is display: none by default, and .tv-tools is display: contents by
-   default (no box of its own). The transport buttons are direct children of .player-bottom (not wrapped), so the
-   player's own fade and layout still apply to #btnPlay on the other builds. Everything else is scoped to body.tv-on. */
+   default (no box of its own). In the player the transport and the tools are two rows; here both rows give up their box, so every
+   control is laid out by .player-bottom itself. Everything else is scoped to body.tv-on. */
 
 /* ---------------------------------------------------------------- defaults: inert unless a TV is connected */
 .tv-tools { display: contents; }
@@ -22,12 +22,6 @@ body.tv-on #tvChip {
 body.tv-on[data-screen="play"] #topbar { flex-wrap: wrap; }
 body.tv-on[data-screen="play"] .top-left { min-width: 44px; }
 body.tv-on[data-screen="play"] #back { flex: 0 0 auto; }
-body.tv-on[data-screen="play"] .top-center { flex: 0 1 auto; min-width: 0; }
-body.tv-on[data-screen="play"] .top-center:has(.speed-track.compact) { min-width: 0; }
-body.tv-on[data-screen="play"] .speed-track.compact:not(.open) { min-width: 0; max-width: 100%; }
-/* the open list keeps the 184px width from player.css even when the top bar is tight */
-body.tv-on[data-screen="play"] .speed-track.compact.open { max-width: none; }
-body.tv-on[data-screen="play"] .speed-track.compact button.on { overflow: hidden; text-overflow: ellipsis; }
 body.tv-on[data-screen="play"] .top-actions { flex: 1 1 auto; min-width: 0; justify-content: flex-end; gap: 6px; }
 
 @media (max-width: 560px) {
@@ -40,20 +34,20 @@ body.tv-on[data-screen="play"] .top-actions { flex: 1 1 auto; min-width: 0; just
   }
   body.tv-on[data-screen="play"] .top-actions { gap: 2px; }
   body.tv-on[data-screen="play"] #tvChip { height: 28px; padding: 0 7px; font-size: calc(var(--fs-caption) * .92); }
-  body.tv-on[data-screen="play"] .speed-track.compact:not(.open) button.on,
-  body.tv-on[data-screen="play"] .speed-track.compact:not(.open):not(:has(button.on))::before {
-    padding: 0 18px 0 9px; font-size: var(--fs-caption);
-  }
-  body.tv-on[data-screen="play"] .speed-track.compact:not(.open) button.on::after,
-  body.tv-on[data-screen="play"] .speed-track.compact:not(.open):not(:has(button.on))::after { right: 8px; width: 6px; height: 6px; }
 }
 
 /* ---------------------------------------------------------------- the bottom bar becomes the remote */
 /* One row for restart, the round play button and back 5; the time, the scrubber and the tools each take a full line. */
 body.tv-on[data-screen="play"] .player-bottom {
-  flex-wrap: wrap; justify-content: center; align-items: center; gap: 10px;
+  flex-flow: row wrap; justify-content: center; align-items: center; gap: 10px;
   padding: 10px 16px; padding-bottom: max(12px, var(--sab));
 }
+body.tv-on[data-screen="play"] :is(.pb-row, .pb-where) { display: contents; }
+/* the remote has its own Hands and Loop; the speeds are a chip at the head of its tool row, opening upwards */
+body.tv-on[data-screen="play"] :is(#btnHands, #btnLoopPanel, #barLabel, .hud-ticks) { display: none; }
+body.tv-on[data-screen="play"] .speed-slot { order: 4; flex: 1 1 auto; }
+body.tv-on[data-screen="play"] .speed-track.compact { min-width: 86px; }
+body.tv-on[data-screen="play"] .speed-track.compact:not(.open) { display: flex; }
 body.tv-on[data-screen="play"] .tv-extra {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 0 14px;
   min-height: 44px; min-width: 44px; border: 0; border-radius: var(--r-pill);
@@ -78,9 +72,8 @@ body.tv-on[data-screen="play"] #progress {
   background: linear-gradient(var(--line-strong), var(--line-strong)) center / 100% 6px no-repeat;
 }
 body.tv-on[data-screen="play"] #progress .progress-fill { height: 6px; margin-top: -3px; }
-body.tv-on[data-screen="play"] .tv-tools {
-  display: flex; flex-wrap: wrap; align-items: center; gap: 8px; width: 100%; order: 4;
-}
+body.tv-on[data-screen="play"] .tv-tools { display: contents; }
+body.tv-on[data-screen="play"] .tv-tools > * { order: 4; }
 body.tv-on[data-screen="play"] .tv-tools > .tv-extra { flex: 1 1 auto; }
 body.tv-on[data-screen="play"] .tv-delay-tools {
   flex: 1 0 auto; display: flex; align-items: center; justify-content: center; gap: 8px;
@@ -90,7 +83,6 @@ body.tv-on[data-screen="play"] .tv-delay-tools output { min-width: 6ch; text-ali
 body.tv-on[data-screen="play"] .tv-delay-tools .tv-extra { padding: 0 8px; }
 
 /* ---------------------------------------------------------------- what the remote replaces */
-body.tv-on[data-screen="play"] #editSong,
 body.tv-on[data-screen="play"] #btnEditLyrics,
 body.tv-on[data-screen="play"] #coachFeedback,
 body.tv-on[data-screen="play"] #playHint,
@@ -172,8 +164,7 @@ body.tv-on[data-screen="play"].hud-idle .player-bottom {
   body.tv-on[data-screen="play"] #progress { order: 2; flex: 1 1 120px; width: auto; height: 44px; min-height: 44px; }
   body.tv-on[data-screen="play"] #timeLabel { order: 3; width: auto; }
   body.tv-on[data-screen="play"] #customSpeed { order: 1; }
-  body.tv-on[data-screen="play"] .tv-tools { order: 4; }
-  body.tv-on[data-screen="play"] .guided-btn { order: 5; }
+  body.tv-on[data-screen="play"] .player-bottom::after { content: ""; order: 3; flex: 1 0 100%; height: 0; margin-top: -4px; }
 }
 
 /* ---------------------------------------------------------------- key calibration sheet (shown only without .hidden) */
@@ -230,11 +221,10 @@ html.studio body.tv-on[data-screen="play"].hud-idle .player-bottom { background:
 /* one Wait: the remote's own Wait button is it; the speed list drops its Wait unless Wait is what is on */
 html.studio body.tv-on[data-screen="play"] #speedTrack [data-speed="wait"]:not(.on) { display: none; }
 /* transport as one group: Restart, Play, Back 5 s, with the play button as the one ivory shape */
-html.studio body.tv-on[data-screen="play"] .tv-extra { background: none; box-shadow: inset 0 0 0 1px var(--line-strong); color: var(--text); }
+html.studio body.tv-on[data-screen="play"] :is(.tv-extra, .speed-track:not(.open)) { background: none; box-shadow: inset 0 0 0 1px var(--line-strong); color: var(--text); }
 html.studio body.tv-on[data-screen="play"] .tv-extra:active { background: var(--accent-soft); }
 html.studio body.tv-on[data-screen="play"] .tv-extra[aria-pressed="true"] { background: var(--accent); color: var(--ink); box-shadow: none; }
 html.studio body.tv-on[data-screen="play"] #btnPlay { background: var(--ivory); color: var(--ink); }
-html.studio body.tv-on[data-screen="play"] .tv-tools { justify-content: center; }
 html.studio body.tv-on[data-screen="play"] .tv-tools > .tv-extra { flex: 1 1 0; }
 /* the Sync pill: "Sync 160 ms", and its -10 / +10 steps open beside it when it is tapped */
 html.studio body.tv-on[data-screen="play"] .tv-delay-tools { flex: 1 0 100%; flex-wrap: wrap; gap: var(--s2); justify-content: center; }
@@ -242,13 +232,11 @@ html.studio body.tv-on[data-screen="play"] .tv-sync-pill { flex: none; padding: 
 html.studio body.tv-on[data-screen="play"] .tv-sync-pill span { color: var(--muted); font-weight: 500; }
 html.studio body.tv-on[data-screen="play"] .tv-sync-panel:not([hidden]) { display: inline-flex; align-items: center; gap: var(--s2); }
 /* the tools are one quiet row (Hands, Wait, Loop, Sync) at the sub size, so "Hands: Both" never wraps and nothing stacks into equal rows;
-   the Sync steps open on their own line under it, and Guided practice is a plain text action, not a fourth band of pills */
-html.studio body.tv-on[data-screen="play"] .tv-tools { flex-wrap: wrap; gap: var(--s2); }
+   the Sync steps open on their own line under it */
 html.studio body.tv-on[data-screen="play"] .tv-tools > .tv-extra,
 html.studio body.tv-on[data-screen="play"] .tv-sync-pill { flex: 1 1 auto; min-width: 0; padding: 0 var(--s2); font-size: var(--fs-sub); white-space: nowrap; }
 html.studio body.tv-on[data-screen="play"] .tv-delay-tools { flex: 1 1 auto; }
 html.studio body.tv-on[data-screen="play"] .tv-delay-tools:has(.tv-sync-panel:not([hidden])) { flex-basis: 100%; }
 html.studio body.tv-on[data-screen="play"] .tv-delay-tools:has(.tv-sync-panel:not([hidden])) .tv-sync-pill { flex: none; padding: 0 var(--s4); }
-html.studio body.tv-on[data-screen="play"] #screen-play .guided-btn, html.studio body.tv-on[data-screen="play"] #screen-play .guided-btn:hover { background: none; box-shadow: none; color: var(--muted); font-size: var(--fs-sub); font-weight: 500; }
 /* touch size: iPhone/iPad only (the Studio look is shared with the desktop, which keeps its own button heights) */
-html.ios body.tv-on[data-screen="play"] #screen-play .guided-btn { min-height: 44px; }
+html.ios body.tv-on[data-screen="play"] #topbar .guided-btn { min-height: 44px; }

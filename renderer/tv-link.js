@@ -27,13 +27,13 @@ export function encodeSong(player, meta) {
     id: String(m.id ?? ''),
     title: String(m.title ?? song.title ?? '').slice(0, 200),
     artist: String(m.artist ?? song.artist ?? '').slice(0, 200),
-    duration: r3(song.duration || 0),
+    duration: song.duration || 0,   // a loop ending here must have exactly the same boundary on both screens
     tempo: song.tempo || 120,
     keyCount: m.keyCount ?? 0,
     windowStart: player.windowStart ?? 0,
     bars: Array.isArray(song.bars) ? song.bars.slice(0, 10000).map(r3) : null,
     notes: player.speedNotes.map((n) => [
-      n.pitch, r3(n.start), r3(n.dur), n.hand === 'left' ? 0 : 1,
+      n.pitch, n.start, r3(n.dur), n.hand === 'left' ? 0 : 1,   // the start with every digit: a rounded one can fall on the other side of a loop's end
       n.finger || 0, n.vel ?? 100
     ])
   }
@@ -101,9 +101,16 @@ export function waitAtOf(p) {
   if (!Array.isArray(groups) || typeof p._isHit !== 'function' || !p.score) return null
   for (let i = Math.max(0, p._groupIndex || 0); i < groups.length; i++) {
     const g = groups[i]
+    if (g && p._pastLoop?.(g.time)) return null                              // past a loop's end it never stops
     if (g && Array.isArray(g.notes) && g.notes.some((n) => !p._isHit(n))) return g.time
   }
   return null
+}
+
+// The first group of the loop's next round, or null when the loop holds none.
+function loopFirstWait(p, a) {
+  const t = p._groups?.[p._firstGroupAtOrAfter?.(a)]?.time
+  return t == null || p._pastLoop?.(t) ? null : t
 }
 
 // The player's effective end (a lesson section or the song's end), or null.
@@ -334,7 +341,7 @@ export function createTVLink(opts) {
     const loop = snap.loop
     const loopWaitAt = waitMode && loop?.on && loop.a != null && loop.b != null && !snap.waiting &&
       (waitAt == null || waitAt > loop.b + WAIT_STOP_LEAD_S)
-      ? p._groups?.[p._firstGroupAtOrAfter?.(loop.a)]?.time
+      ? loopFirstWait(p, loop.a)
       : null
     const latencyMs = (p.outputLatency?.() ?? 0) * 1000
     tvSend(encodeState(snap, {

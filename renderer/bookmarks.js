@@ -1,7 +1,9 @@
 // Named practice bookmarks: a saved practice setup (bars, loop, hand, speed, mode) for one song, kept on this device only.
 // lumi.bookmarks.<songKey> = up to MAX_BOOKMARKS of { id, name, from, to, loop: {a,b,on}, hand, rate, mode, sig, at }.
-// sig describes the song's notes, so a bookmark made before the song was edited is not applied to the new version. Pure functions;
+// sig describes the song's notes and which part each hand plays, so a bookmark made before either changed is not applied. Pure functions;
 // guided.js owns the dialog and app.js applies a setup to the player.
+import { partsSuffix } from './song-parts.js'
+
 export const MAX_BOOKMARKS = 20
 export const NAME_MAX = 40
 export const KEY = 'lumi.bookmarks.'
@@ -9,7 +11,7 @@ const HANDS = ['both', 'left', 'right']
 const MODES = ['PLAY', 'PRACTISE']
 const num = (v) => typeof v === 'number' && Number.isFinite(v)
 
-export const songSig = (song) => (song && Array.isArray(song.notes) ? song.notes.length + ':' + Math.round((song.duration || 0) * 100) : '')
+export const songSig = (song) => (song && Array.isArray(song.notes) ? song.notes.length + ':' + Math.round((song.duration || 0) * 100) + partsSuffix(song.partRoles) : '')
 
 export const cleanName = (name) => String(name == null ? '' : name).replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, NAME_MAX).trim()
 
@@ -80,6 +82,7 @@ export function readBookmarks(raw) {
 // The song is the one the bookmark was made for, and its bars and loop still lie inside it.
 export function usable(b, song) {
   if (!isBookmark(b) || !song || b.sig !== songSig(song)) return false
+  if (b.hand !== 'both' && !song.notes.some((n) => n.hand === b.hand)) return false      // a hand with nothing to play
   const d = song.duration || 0
   const inside = (t) => t == null || (t >= 0 && t <= d + 1e-3)
   return b.from < d && inside(b.to) && inside(b.loop.a) && inside(b.loop.b) && (b.loop.a == null || b.loop.b == null || b.loop.b > b.loop.a)

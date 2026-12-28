@@ -6,11 +6,13 @@
 // time, at their exact audio-clock start. Screen refresh only decides how often
 // we look ahead, never when a note sounds. Any transport change (player.epoch)
 // silences the queue and starts again from the new position.
-import { scheduleNote, cancelScheduled, click, playBass, playHat } from './audio.js'
+import { scheduleNote, cancelScheduled, cancelQueuedClicks, click, playBass, playHat } from './audio.js'
+import { beatGrid } from './practice-tools.js'
 
 const LOOKAHEAD = 0.2
+const START_GRACE = 0.05     // two 25 ms pumps at most, never catch up a long stall
 
-const AUDIO = { note: scheduleNote, cancel: cancelScheduled, click, bass: playBass, hat: playHat }
+const AUDIO = { note: scheduleNote, cancel: () => { cancelScheduled(); cancelQueuedClicks() }, click, bass: playBass, hat: playHat }
 
 const MAX_CLICKS = 50000
 
@@ -25,7 +27,20 @@ export function metronomeBeats(song, barBeats = 0) {
   const meter = barBeats > 0 ? barBeats : 4
   const end = Math.max(0, Number(song && song.duration) || 0)
   const out = []
-  const bars = song && song.bars
+  let bars = song && song.bars
+  if ((!Array.isArray(bars) || bars.length < 2) && song?.sheetBars?.length > 1) {
+    const grid = beatGrid(song)
+    if (song.sheetBeats?.length > 1) {
+      // These pieces carry their actual beat times, even across a pickup, tempo or meter change.
+      const downbeats = new Set(grid.first === 0 ? grid.bars.slice(1) : grid.bars)
+      for (const t of grid.beats) {
+        if (t > end + 1e-6 || out.length >= MAX_CLICKS) break
+        if (t >= 0 && t !== out.at(-1)?.t) out.push({ t, accent: downbeats.has(t) })
+      }
+      return out
+    }
+    bars = grid.bars
+  }
   if (!Array.isArray(bars) || bars.length < 2 || !bars.every((b) => typeof b === 'number' && Number.isFinite(b) && b >= 0)) {
     for (let k = 0; k * beatLen <= end + 1e-6 && out.length < MAX_CLICKS; k++) out.push({ t: k * beatLen, accent: k % meter === 0 })
     return out
@@ -97,6 +112,8 @@ export class SongScheduler {
     this.epoch = -1
     this.cursor = 0          // song position up to which events are queued
     this.countInBeat = 0     // next count-in beat to queue
+    this.countInRun = null   // the start of the count-in last queued from
+    this.countInAgain = false   // the queue was dropped part way through that count-in
     this.sources = null
     this.fresh = true        // the first pump since a transport change
     this._srcSort = null     // sortedness of this.sources / of the band, see sortedBy()
@@ -112,16 +129,22 @@ export class SongScheduler {
   pump(player, opts) {
     const ctx = opts.ctx
     if (!player || !player.song || !ctx) return
-    if (player.epoch !== this.epoch) {
+    if (player !== this.player || player.epoch !== this.epoch) {
       this.out.cancel()
+      const attack = player.attackEpoch === player.epoch &&
+        (this.player !== player || this.lastAttack !== player.epoch)
+      this.player = player
       this.epoch = player.epoch
-      // mid-play (e.g. a recording became ready) start from what is rendering now,
-      // never from a stale anchor, so nothing already heard is played again
-      this.cursor = player.clockRunning ? player.renderPosition() : player.position
+      // The audio clock advances between play/seek/Wait and the next frame. Include
+      // the first chord once. A queue reset in mid-play starts at the live clock.
+      if (attack) this.lastAttack = player.epoch
+      this.cursor = !player.clockRunning ? player.position
+        : attack && ctx.currentTime - player._anchorAt <= START_GRACE ? player._anchorPos : player.renderPosition()
       this.countInBeat = 0
+      this.countInAgain = this.countInRun === player._countInStart
       this.fresh = true
       this.sources = player.mode === 'WATCH'
-        ? (opts.watchSynth === false ? [] : player.song.notes)   // a recording plays the song instead
+        ? (opts.watchSynth === false ? [] : player.everyNote ? player.everyNote() : player.song.notes)   // a recording plays the song instead
         : (opts.accompany ? player.accompanimentNotes() : [])
     }
     if (!player.clockRunning) return
@@ -134,17 +157,24 @@ export class SongScheduler {
     if (player._countInUntil > now - LOOKAHEAD) {
       const nBeats = player._countInRunBeats || player.countIn
       const beat = (player._countInUntil - player._countInStart) / Math.max(1, nBeats)
+      // the first beat may be a hair old when a count-in starts; queued again part way through one, a beat already heard is not
+      const late = this.countInAgain ? -1e-6 : 0.01
       while (this.countInBeat < nBeats) {
         const at = player._countInStart + this.countInBeat * beat
         if (at > until) break
-        if (at >= now - 0.01) this.out.click(this.countInBeat === nBeats - 1, at)
+        if (at >= now - late) this.out.click(this.countInBeat === nBeats - 1, at)
         this.countInBeat++
       }
+      this.countInRun = player._countInStart
+      this.countInAgain = false
     }
 
     // song positions covered by [cursor, horizon)
     let horizon = player._anchorPos + Math.max(0, until - player._anchorAt) * player.rate
-    horizon = Math.min(horizon, player.nextWaitTime(), player.end + 0.001)
+    // Match playableNotes at an internal section boundary. Only the end of
+    // the whole song gets the small allowance for its last attack.
+    const section = player.endAt != null && player.endAt < player.song.duration
+    horizon = Math.min(horizon, player.nextWaitTime(), player.end + (section ? -1e-4 : 0.001))
     if (player.loop.on && player.loop.b != null) horizon = Math.min(horizon, player.loop.b)
     if (horizon <= this.cursor) return
     // Each pump queues [from, horizon), and the next one starts where it stopped, so an
@@ -182,8 +212,10 @@ export class SongScheduler {
       const song = player.song
       const ts = song.timeSignature
       const key = song.tempo + '|' + song.duration + '|' + (ts ? ts.beats + '/' + ts.beatType : '-') + '|' + player.barBeats
-      if (this.clickSong !== song || this.clickBars !== song.bars || this.clickKey !== key) {
+      if (this.clickSong !== song || this.clickBars !== song.bars || this.clickKey !== key ||
+          this.sheetBars !== song.sheetBars || this.sheetBeats !== song.sheetBeats) {
         this.clickSong = song; this.clickBars = song.bars; this.clickKey = key
+        this.sheetBars = song.sheetBars; this.sheetBeats = song.sheetBeats
         this.clicks = metronomeBeats(song, player.barBeats)
       }
       const clicks = this.clicks

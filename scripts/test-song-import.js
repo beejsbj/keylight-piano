@@ -274,6 +274,22 @@ function fakeDocument() {
     await assert.rejects(imp.importFile(f('x.pdf'), { ctx: ok }), /Pick a MIDI, MusicXML, audio or video file/)
   })
 
+  await check('online metadata is opt-in and embedded lyrics need no lyrics request', async () => {
+    const imp = await load('importer.js')
+    const html = require('node:fs').readFileSync(require.resolve('../renderer/index.html'), 'utf8')
+    assert.doesNotMatch(html.match(/<input[^>]*id="impLookup"[^>]*>/)[0], /\bchecked\b/)
+    const file = new File([midi([[...note(0, 60), text(0, 0x05, 'line')]])], 'demo.mid')
+    const fetch = globalThis.fetch, calls = []
+    try {
+      globalThis.fetch = async (url) => { calls.push(url); return { ok: true, json: async () => ({ results: [] }) } }
+      assert.equal((await imp.importFile(file, { lookup: false })).lyricsFromFile, true)
+      assert.equal(calls.length, 0)
+      assert.equal((await imp.importFile(file, { lookup: true })).lyricsFromFile, true)
+      assert.equal(calls.length, 1)
+      assert.equal(new URL(calls[0]).hostname, 'itunes.apple.com')
+    } finally { globalThis.fetch = fetch }
+  })
+
   await check('incoming files: kinds, import through the handler or the importer, queue before listening, errors reported once', async () => {
     const inc = await load('incoming-file.js')
     const f = (name, type = '') => ({ name, type })

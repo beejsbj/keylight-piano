@@ -8,7 +8,7 @@ const { runInNewContext } = require('node:vm')
   const { nativeRequest } = await import('../renderer/android-midi.js')
   const { createBackup, readBackup } = await import('../renderer/backup-format.js')
   const { premiumStatusText } = await import('../renderer/paywall.js')
-  const { BETA_NOTICE_SEEN_KEY, mountBetaNotice } = await import('../renderer/beta-notice.js')
+  const { BETA_NOTICE_SEEN_KEY, UPGRADE_SEEN_KEY, mountBetaNotice } = await import('../renderer/beta-notice.js')
   const values = new Map()
   const storage = {
     get length() { return values.size },
@@ -46,10 +46,11 @@ const { runInNewContext } = require('node:vm')
     close() { this.open = false; this.dispatchEvent(new Event('close')) }
   }
   const dialog = new Dialog()
-  const row = { classList: new Set(['hidden']) }
+  const label = {}
+  const row = { querySelector: () => label, classList: new Set(['hidden']) }
   row.classList.remove = (name) => row.classList.delete(name)
   const description = {}
-  const elements = { betaNotice: dialog, openBetaNotice: row, betaNoticeText: description }
+  const elements = { betaNoticeTitle: {}, betaRecovery: { hidden: true }, betaRestore: { hidden: true }, betaNotice: dialog, openBetaNotice: row, betaNoticeText: description }
   globalThis.document = { getElementById: (id) => elements[id] }
   const noticeStore = {
     get: (key, fallback) => JSON.parse(storage.getItem(key)) ?? fallback,
@@ -59,6 +60,9 @@ const { runInNewContext } = require('node:vm')
     const production = mountBetaNotice({ beta: false, store: { get: fail, set: fail } })
     assert.equal(production(), undefined)
     assert.equal(row.classList.has('hidden'), true)
+    const direct = mountBetaNotice({ beta: false, paid: true, store: noticeStore })
+    assert.equal(direct(), undefined)
+    assert.equal(row.classList.has('hidden'), true, 'a new customer does not see beta messaging')
     const showOnce = mountBetaNotice({ beta: true, store: noticeStore })
     assert.equal(row.classList.has('hidden'), false)
     assert.match(description.textContent, /29\.99 USD a year or 4\.99 USD a month/)
@@ -77,6 +81,27 @@ const { runInNewContext } = require('node:vm')
     assert.equal(dialog.openings, 2, 'Settings reopens a dismissed notice')
     dialog.close()
     await reopened
+    let restored = 0
+    const after = { beta: false, paid: true, store: noticeStore, restore: () => { restored++ } }
+    const migrate = mountBetaNotice(after)
+    assert.match(label.textContent, /Moving from the beta/)
+    assert.equal(elements.betaRecovery.hidden, false)
+    assert.equal(elements.betaRestore.hidden, false)
+    assert.match(description.textContent, /songs you added/)
+    assert.doesNotMatch(description.textContent, /USD|subscription|saved to/)
+    const moving = migrate()
+    assert.equal(dialog.open, true)
+    assert.equal(migrate(), undefined)
+    elements.betaRestore.onclick()
+    await moving
+    assert.equal(restored, 1)
+    assert.equal(storage.getItem(UPGRADE_SEEN_KEY), 'true')
+    assert.ok(!UPGRADE_SEEN_KEY.startsWith('lumi.'))
+    assert.equal(mountBetaNotice(after)(), undefined, 'the store notice only appears once')
+    const manual = row.onclick()
+    assert.equal(dialog.open, true)
+    dialog.close()
+    await manual
   } finally {
     delete globalThis.document
   }
@@ -101,7 +126,9 @@ const { runInNewContext } = require('node:vm')
         case 'storeRestore':
           assert.equal(timeout, 0)
           return lifetime
-        case 'storeManage': return true
+        case 'storeManage':
+          assert.equal(timeout, 0, 'subscription management can take as long as a purchase')
+          return true
         default: return fail()
       }
     }
@@ -163,6 +190,86 @@ const { runInNewContext } = require('node:vm')
   expired.dispose()
   assert.doesNotThrow(() => createEntitlement({ ...iOS, getStorage: () => { throw new Error('disabled') } }).dispose())
 
+  let time = now, resolveOperation
+  for (const cached of [lifetime, trial]) {
+    storage.setItem(ENTITLEMENT_CACHE_KEY, JSON.stringify(cached))
+    const strict = createEntitlement({ ...iOS, useCachedStatus: false })
+    assert.equal(strict.premium(), false, 'a persisted value cannot unlock the shipping app')
+    strict.dispose()
+  }
+  const live = createEntitlement({
+    ...iOS, useCachedStatus: false, getStorage: fail, now: () => time,
+    request: (op) => op === 'storeStatus'
+      ? Promise.reject(new Error('bridge interrupted'))
+      : new Promise((resolve) => { resolveOperation = resolve })
+  })
+  const received = []
+  live.onChange((value) => received.push(value.active))
+  for (const expires of [null, undefined, 'tomorrow', now, now - 1, NaN, Infinity]) {
+    listener({ kind: 'store', ...trial, expires })
+    assert.equal(live.premium(), false)
+  }
+  const pendingBuy = live.buy('yearly')
+  listener({ kind: 'store', ...inactive })
+  resolveOperation({ result: 'purchased', status: trial })
+  await pendingBuy
+  assert.equal(live.premium(), false, 'a late purchase response cannot undo a revocation')
+  const recovery = live.restore()
+  listener({ kind: 'store', ...lifetime })
+  resolveOperation(inactive)
+  assert.equal((await recovery).lifetime, true, 'a delayed restore cannot undo an approval')
+  listener({ kind: 'store', ...trial, expires: now + 5 })
+  assert.equal(live.premium(), true)
+  time += 5
+  assert.equal(live.premium(), false, 'expires even if suspended before timer fires')
+  assert.equal(live.plan(), null)
+  assert.equal(live.status().active, false)
+  await new Promise((resolve) => setTimeout(resolve, 25))
+  assert.deepEqual(received, [true, true, false], 'notify on expiration despite a bridge failure')
+  listener({ kind: 'store', ...trial, inGrace: true })
+  assert.equal(live.premium(), true)
+  const abandoned = live.restore()
+  live.dispose()
+  resolveOperation(inactive)
+  await abandoned
+  assert.equal(live.premium(), true, 'disposed sessions ignore late responses')
+
+  // A slow store must not spawn parallel reads on every open. Re-check
+  // after a native event, and never retry a purchase or restore on timeout.
+  const reads = []
+  const slow = createEntitlement({
+    ...iOS, useCachedStatus: false,
+    request: (op, args, timeout) => {
+      assert.equal(op, 'storeStatus')
+      assert.equal(timeout, undefined, 'status reads keep the bounded bridge timeout')
+      return new Promise((resolve, reject) => reads.push({ resolve, reject }))
+    }
+  })
+  const first = slow.refresh()
+  assert.equal(first, slow.refresh(), 'same-revision launch and paywall reads are shared')
+  listener({ kind: 'store', ...lifetime })
+  const second = slow.refresh()
+  assert.notEqual(first, second)
+  assert.equal(reads.length, 2)
+  reads[0].reject(new DOMException('Late reply', 'TimeoutError'))
+  assert.equal((await first).lifetime, true, 'a newer event supersedes an old failure')
+  assert.equal(second, slow.refresh(), 'late cleanup cannot clear the new request')
+  reads[1].resolve(inactive)
+  assert.equal((await second).active, false)
+  const offline = slow.refresh()
+  reads[2].reject(new DOMException('No reply', 'TimeoutError'))
+  await assert.rejects(offline, { name: 'TimeoutError' })
+  assert.equal(reads.length, 3, 'no automatic retries after timeout')
+  const reopened = slow.refresh()
+  reads[3].resolve({ ...trial, inGrace: true })
+  assert.equal((await reopened).inGrace, true, 'reopening recovers a verified grace period')
+  const closing = slow.refresh()
+  slow.dispose()
+  reads[4].resolve(inactive)
+  assert.equal((await closing).inGrace, true)
+  await slow.refresh()
+  assert.equal(reads.length, 5, 'disposal prevents new reads')
+
   const realSetTimeout = globalThis.setTimeout
   try {
     globalThis.setTimeout = () => fail()
@@ -179,9 +286,11 @@ const { runInNewContext } = require('node:vm')
   const app = readFileSync(require.resolve('../renderer/app.js'), 'utf8')
   const slice = (start, end) => app.slice(app.indexOf(start), app.indexOf(end, app.indexOf(start)))
   const testGate = slice('const STARTER_SONGS', 'const LIBRARY')
-    + slice('async function openLibrary(', 'async function openImported(')
+    + slice('function openBuiltIn(', 'async function openImported(')
+  const { createSongRequests } = await import('../renderer/songloader.js')
   let offers = 0, readFile = null, unlocked = false
   const openLibrary = runInNewContext(testGate + '\n;openLibrary', {
+    songRequests: createSongRequests(() => assert.fail('Unexpected retry')),
     premium: () => unlocked, openPaywall: async () => { offers++; return unlocked },
     fetchLibraryFile: (file) => { readFile = file; return file }, loadSongFile: async () => ({}),
     LIBRARY: [], pushRecent: () => {}, startSong: () => {},

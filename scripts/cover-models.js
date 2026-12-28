@@ -45,7 +45,16 @@ function verifyModels(dir = DEFAULT_DIR) {
 }
 
 // Copies manifest.json, encoder.onnx and decoder.onnx into `to`. Returns the number of bytes, or 0 with no model cache.
-function stageModels(to, dir = DEFAULT_DIR) {
+function stageModels(to, dir) {
+  // A local research cache is never a distribution decision. Packaging calls
+  // stageModels(to) without a source. Explicit local tests can supply a folder.
+  if (dir === undefined) {
+    if (process.env.KEYLIGHT_INCLUDE_COVER_MODELS !== '1') {
+      if (fs.existsSync(to)) throw new Error('Unexpected pre-staged piano cover models')
+      return 0
+    }
+    dir = DEFAULT_DIR
+  }
   const manifest = verifyModels(dir)
   if (!manifest) return 0
   fs.mkdirSync(to, { recursive: true })

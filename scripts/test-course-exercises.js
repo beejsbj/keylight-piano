@@ -11,6 +11,7 @@ const load = (f) => import(pathToFileURL(path.join(__dirname, '..', 'renderer', 
 async function testNoteGames(course, noteGameAccuracy) {
   const root = path.join(__dirname, '..', 'renderer')
   const games = await import(pathToFileURL(path.join(root, 'notegames.js')).href)
+  const { noteName } = await import(pathToFileURL(path.join(root, 'views.js')).href)
   const exerciseUi = readFileSync(path.join(root, 'course', 'exercise-ui.js'), 'utf8')
   const { NOTE_GAMES, nextQuestion } = games
   const game = NOTE_GAMES[0]
@@ -23,10 +24,11 @@ async function testNoteGames(course, noteGameAccuracy) {
 
   const app = readFileSync(path.join(root, 'app.js'), 'utf8')
   const slice = (start, end) => app.slice(app.indexOf(start), app.indexOf(end))
-  const elements = new Map(), results = [], noteLights = new Map()
+  const elements = new Map(), results = [], noteLights = new Map(), played = []
+  let focused
   function element() {
     const classes = new Set()
-    return { classList: {
+    return { matches: () => false, focus() { focused = this }, setAttribute(name, val) { this[name] = val }, classList: {
       add: (c) => classes.add(c), remove: (c) => classes.delete(c), contains: (c) => classes.has(c),
       toggle: (c, on) => on ? classes.add(c) : classes.delete(c)
     } }
@@ -43,6 +45,9 @@ async function testNoteGames(course, noteGameAccuracy) {
   })
   $('quizPad').querySelectorAll = () => keys
   const context = vm.createContext({ dot: () => ' \u00b7 ', starsShown: (n) => n, starSlots: () => 5, STAR_SLOTS: 5,
+    noteName, SCREEN_CHANNEL: -1,
+    handleNoteOn(p, vel, channel) { played.push(['on', p, channel]) },
+    handleNoteOff(p, channel) { played.push(['off', p, channel]) },
     ...games, pc: games.pitchClass, noteGameAccuracy, $, settings: {}, screen: 'home', courseRun: null,
     performance: { now: () => 1000 }, TOUCH: true, IS_NATIVE_HOST: false,
     kbBase: () => 55, kbKeys: () => 24, lightKeys: () => 24, handGuideRun: null,
@@ -103,7 +108,33 @@ async function testNoteGames(course, noteGameAccuracy) {
   context.quizPress(hint[0])
   assert.equal(context.quizHintPitches(7000).length, 0, 'a right answer clears the course hint for the next question')
 
+  context.TOUCH = false
   context.startQuiz(game)
+  const pad = $('quizPad')
+  assert.ok(!pad.classList.contains('hidden'), 'a desktop player can start without a hardware keyboard')
+  assert.equal(keys.length, 12)
+  const [first] = keys.filter(key => key.tabIndex === 0)
+  assert.equal(first['aria-label'], 'C4')
+  const press = (key, repeat = false) => ({ key, repeat, preventDefault() {} })
+  first.onkeydown(press('ArrowRight'))
+  assert.equal(focused['aria-label'], 'C sharp 4', 'arrows follow pitch order through the black keys')
+  assert.equal(keys.filter(key => key.tabIndex === 0).length, 1)
+  focused.onkeydown(press('Enter'))
+  focused.onkeydown(press('Enter', true))
+  const touch = { target: { closest: () => focused }, pointerId: 7, button: 0, preventDefault() {} }
+  pad.onpointerdown(touch)
+  focused.onblur()
+  assert.deepEqual(played, [['on', 61, -1]], 'the finger still holds the same key')
+  pad.onpointercancel(touch)
+  pad.onlostpointercapture(touch)
+  assert.deepEqual(played.slice(1), [['off', 61, -1]], 'both inputs together send one note-off')
+  focused.onclick({ detail: 0 })
+  assert.deepEqual(played.slice(2), [['on', 61, -1], ['off', 61, -1]], 'assistive activation releases immediately')
+  focused.onkeydown(press('End'))
+  assert.equal(focused.dataset.p, '71')
+  focused.onkeydown(press(' '))
+  focused.onkeyup(press(' '))
+  assert.deepEqual(played.slice(4), [['on', 71, -1], ['off', 71, -1]])
   assert.equal(context.quizHintPitches(5999).length, 0)
   assert.ok(context.quizHintPitches(6000).length > 0, 'standalone hints still arrive after five seconds')
 }

@@ -120,6 +120,22 @@ async function main() {
   assert.equal(edited.session.dirty, true)
   assert.deepEqual(edited.session.save().lyrics.synced, [{ t: 0, text: 'One' }, { t: 4, text: 'Three' }])
 
+  const spaced = setup({ lyrics: { synced: [
+    { t: 1, text: 'one   two' }, { t: 2, text: 'edit' }, { t: 3, text: 'last   line' }
+  ] } })
+  spaced.session.editText()
+  spaced.session.start('one   two\nrevised\nlast   line')
+  assert.deepEqual(spaced.session.tapper.lines.map(l => l.t), [1, null, 3])
+  spaced.session.review()
+  assert.deepEqual(spaced.session.save().lyrics.synced, [{ t: 1, text: 'one   two' }, { t: 3, text: 'last   line' }])
+  spaced.session.editText()
+  spaced.session.start('first\none   two\nrevised\nlast   line')
+  assert.deepEqual(spaced.session.tapper.lines.map(l => l.t), [null, 1, null, 3], 'an insertion keeps unchanged trailing lines timed')
+  spaced.session.review()
+  spaced.session.editText()
+  spaced.session.start('first\none   two\nlast   line')
+  assert.deepEqual(spaced.session.tapper.lines.map(l => l.t), [null, 1, 3], 'deleting an untimed line preserves the following time')
+
   const plainOnly = setup({ lyrics: { plain: 'Original words' } })
   plainOnly.session.start(plainOnly.session.text)
   plainOnly.session.tap()

@@ -1,0 +1,38 @@
+/* Reading pages share the site's type, spacing and keyboard contrast. */
+.help-page { display: flex; flex-direction: column; min-height: 100dvh; }
+.help-page .nav-inner { display: flex; flex-wrap: wrap; }
+.help-page .nav nav { display: flex; margin-top: 0; border-top: 0; }
+.help-page main { flex: 1; width: min(100% - 40px, 40rem); padding-block: clamp(32px, 6vh, 76px); }
+.help-page h1 { font-size: clamp(2.4rem, 6vw, 4rem); line-height: 1.07; }
+.help-page .help-intro { color: var(--ivory); font-size: clamp(1.05rem, 2vw, 1.2rem); margin-block: 14px 26px; }
+.help-page main p { line-height: 1.55; margin: 0 0 22px; color: var(--dim); overflow-wrap: anywhere; }
+.help-page main .help-note { font-size: .94rem; padding-top: 20px; margin: 24px 0 0; border-top: 1px solid var(--line); }
+.help-page .foot { margin-top: 0; }
+.help-page .foot-links { display: flex; flex-wrap: wrap; gap: 4px 24px; }
+.help-page .foot-links a, .help-page .nav nav a { min-height: 44px; display: inline-flex; align-items: center; }
+.report-fields [hidden], .report-fields[hidden] { display: none; }
+.report-fields label { display: block; font-size: 1.05rem; font-weight: 600; color: var(--ivory); }
+.report-fields select, .report-fields textarea {
+  display: block; width: 100%; margin-top: 8px; padding: 11px 14px; background: var(--chassis);
+  color: var(--ivory); font: 1rem/1.5 var(--sans); border-radius: 9px; border: 1px solid #87858a;
+}
+.report-fields select { margin-bottom: 20px; min-height: 48px; }
+.report-fields textarea { resize: vertical; min-height: 94px; }
+.report-fields textarea[aria-invalid=true] { border-color: var(--amber); }
+.report-fields :focus-visible { outline: 3px solid var(--cobalt); outline-offset: 3px; }
+.help-page #bugHint, .help-page #bugDetails { margin: 3px 0 0; font-size: .94rem; color: var(--dim); }
+.help-page #bugDetails { margin-top: 10px; white-space: pre-line; }
+.help-page #bugPaste, .help-page #bugStatus:not(:empty), #bugManual { margin: 16px 0 0; }
+.help-page #bugStatus { color: var(--ivory); }
+.help-page #bugStatus:empty { margin: 0; }
+.report-actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 22px; }
+.report-actions .btn { flex: 1 1 auto; min-height: 48px; font-size: 1rem; padding-inline: 16px; }
+@media (max-width: 430px) {
+  .report-actions .btn:first-child { flex-basis: 100%; }
+  .report-actions .btn { padding-inline: 10px; }
+}
+@media (max-height: 490px) {
+  .help-page .nav { position: static; }
+  .help-page main { padding-block: 24px; }
+  .report-fields #bugMessage { height: 110px; }
+}

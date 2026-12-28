@@ -1,18 +1,22 @@
 .premium-dialog {
   box-sizing: border-box;
+  width: min(560px, calc(100vw - 24px - env(safe-area-inset-left) - env(safe-area-inset-right)));
+  padding: clamp(14px, 3.6vw, 24px);
   max-height: calc(100dvh - 32px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
 }
 .premium-dialog [hidden] { display: none; }
 .premium-dialog header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.premium-dialog header h2 { margin: 0; }
+.premium-dialog header h2 { margin: 0; font-size: clamp(22px, 5.2vw, 28px); }
 .premium-dialog header .iconbtn { width: 44px; height: 44px; }
-.premium-dialog > p { margin-top: 10px; }
+.premium-dialog > p { margin: 8px 0; }
 .premium-dialog fieldset {
   display: grid;
   gap: 8px;
   border: 0;
   padding: 0;
-  margin: 16px 0;
+  margin: 12px 0;
   min-width: 0;
 }
 .premium-dialog label {
@@ -27,6 +31,7 @@
   cursor: pointer;
 }
 .premium-dialog label:has(input:checked) { border-color: var(--accent-2); background: var(--surface-2); }
+.premium-dialog label:has(input:focus-visible) { outline: 2px solid var(--accent-2); outline-offset: 2px; }
 .premium-dialog label input { grid-row: span 2; accent-color: var(--accent-2); margin: 0; }
 .premium-dialog label span, .premium-billing { color: var(--muted); font-size: var(--fs-sm, 14px); }
 .premium-billing p { margin: 0 0 8px; }
@@ -34,6 +39,39 @@
 .premium-dialog > button { width: 100%; min-height: 44px; justify-content: center; }
 .premium-dialog footer { display: flex; flex-wrap: wrap; align-items: center; gap: 0 16px; margin-top: 8px; }
 .premium-dialog footer > * { display: inline-flex; align-items: center; min-height: 44px; }
+.premium-dialog #premiumBuy, .premium-dialog footer > * { white-space: normal; }
+.premium-dialog #premiumSheetMessage:empty { display: none; }
+/* Short phones have room beside the choices for the selected plan's terms.
+   The dialog itself stays scrollable for long prices and larger text. */
+@media (max-height: 540px) and (min-width: 530px) {
+  html.ios #premiumDialog[open]:has(#premiumPlans:not([hidden])) {
+    display: grid;
+    grid-template-columns: minmax(0, 0.96fr) minmax(0, 1.04fr);
+    column-gap: 18px;
+    align-content: start;
+    width: min(810px, calc(100vw - var(--sal) - var(--sar) - 24px));
+    max-width: none;
+    margin-inline: auto;
+    padding: 10px 18px 6px;
+    line-height: 1.35;
+  }
+  #premiumDialog header, #premiumDialog header + p, #premiumDialog footer { grid-column: 1 / -1; }
+  #premiumDialog header h2 { font-size: 22px; }
+  #premiumDialog header + p { margin: 0 0 10px; font-size: 15px; }
+  #premiumDialog fieldset { grid-column: 1; grid-row: 3 / 6; gap: 5px; margin: 0; }
+  #premiumDialog label { min-height: 48px; padding: 5px 10px; column-gap: 8px; }
+  #premiumDialog .premium-billing { grid-column: 2; grid-row: 3; }
+  #premiumDialog #premiumSheetMessage { grid-column: 2; grid-row: 4; }
+  #premiumDialog > button { grid-column: 2; grid-row: 5; align-self: end; }
+  #premiumDialog footer { margin-top: 4px; justify-content: center; }
+}
+@media (max-height: 540px) and (min-width: 530px) and (max-width: 699px) {
+  html.ios #premiumDialog[open]:has(#premiumPlans:not([hidden])) {
+    width: 100%;
+    padding: 16px calc(14px + var(--sar)) calc(6px + var(--sab)) calc(14px + var(--sal));
+    column-gap: 12px;
+  }
+}
 
 .premium-song-lock { display: inline-flex; align-items: center; margin-inline-start: 5px; vertical-align: middle; color: var(--accent-2); }
 .premium-song-lock svg { width: 14px; height: 14px; }

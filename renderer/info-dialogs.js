@@ -36,11 +36,38 @@ export function mountInfoDialogs(o) {
   const swap = (from, to) => () => { from.close(); to.showModal(); const b = to.querySelector('.support-actions .primary'); if (b) b.focus({ preventScroll: true }) }
   $('shortcutsAbout').onclick = swap(shortcuts, about)
   $('aboutShortcuts').onclick = swap(about, shortcuts)
-  // Licences and acknowledgements, in the app: the notices files travel inside the iPhone/iPad app (web/THIRD_PARTY_NOTICES.md,
+  const privacy = $('aboutPrivacy'), error = $('aboutPrivacyError')
+  if (privacy && error && o.openPrivacy) {
+    let request = 0
+    privacy.classList.remove('hidden')
+    about.addEventListener('close', () => { request++; error.hidden = true; error.textContent = '' })
+    privacy.onclick = async () => {
+      const current = ++request
+      error.hidden = true
+      const opened = await o.openPrivacy()
+      if (!opened && current === request && about.open) {
+        error.hidden = false
+        error.textContent = 'Could not open the privacy policy. Visit keylightpiano.app/privacy in your browser.'
+      }
+    }
+  }
+  // Licences and acknowledgements, in the app: the notices files travel inside the mobile apps (web/THIRD_PARTY_NOTICES.md,
   // LICENSES/), one level above the page. Where they are not bundled (the desktop app has them in its folder, not on the page) the row stays hidden.
   const licences = $('aboutLicences'), notices = $('noticesDialog')
   if (licences && notices) {
-    const FILES = [['Third-party notices', '../THIRD_PARTY_NOTICES.md'], ['Salamander Grand Piano recordings (CC BY 3.0)', '../LICENSES/piano-samples-CC-BY-3.0.txt'], ['Piano recordings: credits', '../LICENSES/piano-samples.md'], ['Music from the Mutopia Project', '../LICENSES/mutopia-songs.md']]
+    const FILES = [
+      ['Third-party notices', '../THIRD_PARTY_NOTICES.md'],
+      ['Salamander Grand Piano recordings (CC BY 3.0)', '../LICENSES/piano-samples-CC-BY-3.0.txt'],
+      ['Piano recordings: credits', '../LICENSES/piano-samples.md'],
+      ['Music from the Mutopia Project', '../LICENSES/mutopia-songs.md'],
+      ['Keyboard light protocol', '../LICENSES/PartykeysProtocol-MIT.txt'],
+      ['Keyboard rendering', '../LICENSES/blocksd-ISC.txt'],
+      ['Keyboard connection', '../LICENSES/ROLILearn4All-MIT.txt'],
+      ['Outfit font', 'fonts/OFL.txt'],
+      ['Basic Pitch and Apache licence', 'models/basic-pitch/LICENSE'],
+      ['Sheet music', 'vendor/opensheetmusicdisplay.LICENSES.txt'],
+      ['Bundled libraries', 'vendor/LICENSES.txt']
+    ]
     let loaded = null
     const load = () => loaded || (loaded = Promise.all(FILES.map(([title, path]) => fetch(new URL(path, location.href)).then((r) => (r.ok ? r.text() : null)).catch(() => null).then((text) => [title, text]))).then((all) => all.filter(([, t]) => t)))
     const show = async () => {

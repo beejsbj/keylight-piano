@@ -4,7 +4,7 @@
 // velocity, duplicate, transpose, quantise, simplify, swap/split hands, trim silence, tempo).
 //
 // Rules every operation keeps: times are never negative, a note is never shorter than MIN_DUR,
-// pitches stay 0..127, and two notes of the same pitch never overlap (the earlier one is
+// pitches stay 0..127, and two notes of the same pitch (in the same part, if the song has several) never overlap (the earlier one is
 // shortened, or dropped if nothing would be left; with the same start the "preferred" note,
 // i.e. the one just moved, added or pasted, wins).
 //
@@ -157,7 +157,9 @@ export class RollModel {
       n.pitch = clamp(Math.round(n.pitch), 0, 127)
     }
     const by = new Map()
-    for (const n of notes) { if (!by.has(n.pitch)) by.set(n.pitch, []); by.get(n.pitch).push(n) }
+    // two parts of a song may play the same key at once: the rule holds inside a part, so an edit never takes a note from another
+    const several = new Set(notes.map((n) => n.part).filter(Number.isInteger)).size > 1
+    for (const n of notes) { const k = several ? n.part + ':' + n.pitch : n.pitch; if (!by.has(k)) by.set(k, []); by.get(k).push(n) }
     const drop = new Set()
     for (const list of by.values()) {
       if (list.length < 2) continue

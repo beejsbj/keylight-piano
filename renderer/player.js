@@ -11,8 +11,9 @@
 //                       minus the audio output latency. Falling notes, key lights,
 //                       wait gating and scoring all use this one so they agree
 //                       with the sound.
-import { judgeHit, markHit, markWrong, tickMisses, summarize, resetExpected, carryOver, skipExpected, isHit, WINDOWS } from './scoring.js'
+import { judgeHit, markHit, markWrong, tickMisses, summarize, resetExpected, rebuildStreaks, carryOver, skipExpected, isHit, WINDOWS } from './scoring.js'
 import { noteGroups } from './songloader.js'
+import { beatGrid } from './practice-tools.js'
 
 export const WINDOW_KEYS = 24      // a longer keyboard sets player.windowKeys
 
@@ -20,6 +21,7 @@ export const WINDOW_KEYS = 24      // a longer keyboard sets player.windowKeys
 // Built once per notes array and trusted only while it is the same array at the same length with the same first, middle and
 // last note start/dur. A list that is not sorted by start (or has a start that is not a number) gets no index: the
 // callers then run the plain full scans, so an odd song behaves exactly as before.
+const LOOKAHEAD = 2.0             // s of song time: how far upcomingNotes looks
 const NOTE_BLOCK = 128
 
 function buildNoteIndex(notes) {
@@ -92,6 +94,9 @@ export class Player {
     // Bumped on every transport discontinuity (play, pause, seek, wait, loop, rate)
     // so the audio scheduler knows to drop what it queued and start over.
     this.epoch = 0
+    // Only a new stretch of playback needs the attack at its anchor. Invalidating
+    // the queue mid-song (for example when a recording loads) must not repeat it.
+    this.attackEpoch = -1
     // Bumped on every jump of the playhead or the notes (seek, loop wrap, restart, song load, speed, hand, window and
     // section changes). The TV page snaps on it; play, pause and waits do not move it, so they ease instead.
     this.rev = 0
@@ -128,6 +133,8 @@ export class Player {
     this.finished = false
     this.arrangementChangedMidRun = false
     this.handChangedMidRun = false
+    this.retried = false
+    this._replayPending = false
     this.sectionStart = 0
     this.score = null
     this.minRate = Infinity
@@ -159,6 +166,17 @@ export class Player {
 
   get end() { return this.endAt != null ? Math.min(this.endAt, this.song.duration) : this.song.duration }
 
+  // Every note of the song, the parts only the app plays included (song.appNotes, see song-parts.js).
+  everyNote() {
+    const { notes, appNotes } = this.song
+    if (!appNotes || !appNotes.length) return notes
+    const c = this._every
+    if (c && c.notes === notes && c.appNotes === appNotes) return c.out
+    const out = notes.concat(appNotes).sort((a, b) => a.start - b.start)
+    this._every = { notes, appNotes, out }
+    return out
+  }
+
   // Notes the player is asked to play: the selected hand, inside the keys,
   // before the end of the section.
   playableNotes() {
@@ -167,7 +185,7 @@ export class Player {
     return this.speedNotes.filter((n) => this._reachable(n) && n.start < end - 1e-4 && n.start >= from - 1e-4)
   }
 
-  // Notes the app plays for you: the other hand, and anything the keys can't reach.
+  // Notes the app plays for you: the other hand, anything the keys can't reach, and parts given to the app.
   // The same array comes back until the song, the hand or the keys change (the scheduler asks again at every wait
   // and transport change, and keeps its own search state per array), so treat it as read-only.
   accompanimentNotes() {
@@ -176,7 +194,8 @@ export class Player {
     const c = this._accompaniment
     if (c && c.notes === notes && c.len === notes.length && c.hand === this.handFilter && c.ws === this.windowStart &&
         c.keys === this.windowKeys && c.parts === this._parts && c.partsKey === partsKey(this._parts)) return c.out
-    const out = notes.filter((n) => !(this.handFilter === 'both' || n.hand === this.handFilter) || !this._reachable(n))
+    const others = notes.filter((n) => !(this.handFilter === 'both' || n.hand === this.handFilter) || !this._reachable(n))
+    const out = this.song.appNotes?.length ? others.concat(this.song.appNotes).sort((a, b) => a.start - b.start) : others
     this._accompaniment = { notes, len: notes.length, hand: this.handFilter, ws: this.windowStart, keys: this.windowKeys, parts: this._parts, partsKey: partsKey(this._parts), out }
     return out
   }
@@ -261,7 +280,9 @@ export class Player {
   // Start of the bar holding song time `pos` (song seconds), never before the section start.
   barStartAt(pos) {
     const from = this.sectionStart || 0
-    const bars = this.song && this.song.bars
+    // MusicXML has written bar lines. Built-in MIDI has its own (possibly irregular)
+    // sheet grid instead, with the same small lead-ins that the loop panel uses.
+    const bars = this.song?.bars?.length > 1 ? this.song.bars : beatGrid(this.song).bars
     if (Array.isArray(bars) && bars.length > 1 && typeof bars[0] === 'number') {
       let at = from
       for (const b of bars) { if (b <= pos + 0.02) at = Math.max(at, b); else break }
@@ -309,6 +330,11 @@ export class Player {
     if (!this.song) return
     if (this.waiting) return          // already "running", just waiting for you
     if (this.finished || this.position >= this.end - 1e-3) this.restart(false)
+    else if (this._replayPending) {
+      const start = this.position
+      this.restart(false)
+      this.seek(start, { automatic: true })
+    }
     const fromStart = this.position <= (this.sectionStart || 0) + 1e-3
     let beats = 0
     if (this.countIn > 0 && opts.countIn !== false) {
@@ -316,7 +342,10 @@ export class Player {
       // Timed play always counts in, also on a resume or from the middle: step back to the
       // start of the bar first, so the count leads into notes you can hear coming.
       else if (!opts.quiet && this.mode === 'PLAY') {
-        this.seek(this.barStartAt(this.position))
+        // ...but never to before the loop it plays: the first pass would play notes that are not in it. And never forward:
+        // a bar line a hair ahead would jump over the note the loop starts on
+        const loop = this.loop.on && this.loop.a != null && this.position >= this.loop.a - 1e-4 ? this.loop.a : 0
+        this.seek(Math.max(loop, Math.min(this.position, this.barStartAt(this.position))), { automatic: true })
         beats = this.countInBeats
       }
     }
@@ -337,6 +366,7 @@ export class Player {
     this.minRate = Math.min(this.minRate, this.rate)
     if (this.mode === 'WATCH') this.advancement = 'continuous'
     this.epoch++
+    this.attackEpoch = this.epoch
     this._emit()
   }
 
@@ -350,7 +380,7 @@ export class Player {
   firstWaitNotes() {
     if (this.finished) return []
     const g = this._groups[this._firstGroupAtOrAfter(this.position)]
-    return g ? g.notes.filter((n) => !this._isHit(n)) : []
+    return g && !this._pastLoop(g.time) ? this._pending(g) : []
   }
 
   // Start an armed Wait mode: no count-in, straight to waiting on the first notes, so the
@@ -359,8 +389,8 @@ export class Player {
     if (!this.armed) return false
     if (this.finished || this.position >= this.end - 1e-3) this.restart(false)
     this.play({ countIn: false, quiet: true })
-    for (let i = this._groupIndex; i < this._groups.length; i++) {
-      const pending = this._groups[i].notes.filter((n) => !this._isHit(n))
+    for (let i = this._groupIndex; i < this._groups.length && !this._pastLoop(this._groups[i].time); i++) {
+      const pending = this._pending(this._groups[i])
       if (pending.length) { this._groupIndex = i; this._enterWait(this._groups[i], pending); break }
     }
     return true
@@ -369,8 +399,9 @@ export class Player {
   pause() {
     if (!this.playing && !this.waiting) return
     // Leaving a wait keeps the playhead on the waiting group, so the next play()
-    // waits for it again instead of skipping it.
-    if (!this.waiting) this.position = this.currentPosition()
+    // waits for it again instead of skipping it. On the group itself, not the hair before it where
+    // pauseAndPlay stands: another note may start in between, before the loop.
+    this.position = this._wholeChord(this.waiting && this._waitGroup ? this._waitGroup.time : this.currentPosition())
     this.playing = false
     this.waiting = false
     this.needPitches.clear()
@@ -386,6 +417,8 @@ export class Player {
   restart(countIn = true) {
     this.arrangementChangedMidRun = false
     this.handChangedMidRun = false
+    this.retried = false
+    this._replayPending = false
     this.position = this.sectionStart || 0
     this.waiting = false
     this.needPitches.clear()
@@ -406,24 +439,40 @@ export class Player {
 
   // Lesson sections: play from..to once, then finish (no endless loop).
   setSection(from, to) {
-    this.sectionStart = Math.max(0, from || 0)
+    from = this._wholeChord(from || 0); to = this._wholeChord(to)
+    this.sectionStart = Math.max(0, from)
     this.endAt = to != null && to > this.sectionStart ? to : null
     this.score = null
     this.minRate = Infinity
     this.loopIteration = 0   // a new score starts here, so earlier loop wraps do not count against it
     this.handChangedMidRun = false
+    this.retried = false
+    this._replayPending = false
     this._reindex()
     this.seek(this.sectionStart)
   }
 
-  seek(pos) {
-    const clamped = Math.max(0, Math.min(this.song ? this.song.duration : 0, pos))
+  seek(pos, { automatic = false } = {}) {
+    const clamped = this._wholeChord(Math.max(0, Math.min(this.song ? this.song.duration : 0, pos)))
+    // Keep earlier judgements visible while scrubbing after Results. Start a clean
+    // attempt at this position when Play is pressed, not at the start of the song.
+    if (this.finished && clamped < this.end - 1e-3) {
+      this.finished = false
+      this._replayPending = true
+    }
     const wasRunning = this.active
     if (this.score) {
+      let changed = false
       for (const e of this.score.expected) {
-        if (e.start >= clamped - 1e-4) { if (e.state !== 'pending') resetExpected(this.score, e) }
-        else skipExpected(this.score, e)
+        if (e.start < clamped - 1e-4) {
+          if (skipExpected(this.score, e)) changed = true
+        } else if (e.state !== 'pending') {
+          if (!automatic && (e.state === 'hit' || e.state === 'missed')) this.retried = true
+          resetExpected(this.score, e)
+          changed = true
+        }
       }
+      if (changed) rebuildStreaks(this.score)
     }
     this.position = clamped
     this.waiting = false
@@ -436,13 +485,33 @@ export class Player {
     this.playing = wasRunning
     this.rev++
     this.epoch++
+    if (wasRunning) this.attackEpoch = this.epoch
     this._emit()
   }
+
+  // The loop goes round before this song time, so nothing there is asked for.
+  _loopLimit() { return this.loop.on && this.loop.a != null && this.loop.b != null ? this.loop.b - 1e-4 : Infinity }
+  _pastLoop(t) { return t >= this._loopLimit() }
+
+  // A chord's notes can start a hair apart (noteGroups: the same millisecond). An end of a loop or a section, or a jump, that falls
+  // between them goes to the first, so a chord is in or out as a whole. Every note of the song counts, not only the chosen hand's
+  // (speedNotes): the hands can change while the loop stays.
+  _wholeChord(t) {
+    if (!Number.isFinite(t) || !this.song) return t
+    const ms = (n) => Math.round(n.start * 1000), near = this.everyNote().filter((n) => Math.abs(n.start - t) < 0.01)
+    for (let was; was !== t;) {      // in very dense music the first note of one chord can fall inside the chord before it
+      was = t
+      const after = new Set(near.filter((n) => n.start >= t - 1e-4).map(ms))
+      for (const n of near) if (n.start < t && after.has(ms(n))) t = n.start
+    }
+    return t
+  }
+  _pending(group) { return group.notes.filter((n) => !this._isHit(n)) }
 
   // Jump back to the loop start and make every note in the loop playable again.
   _loopBack() {
     this.loopIteration++
-    this.seek(this.loop.a)   // seek puts the loop's notes back to pending
+    this.seek(this.loop.a, { automatic: true })   // seek puts the loop's notes back to pending
   }
 
   // ---------- modes / settings ----------
@@ -486,7 +555,18 @@ export class Player {
     this.epoch++
     this._emit()
   }
-  setLoop(a, b, on) { this.loop = { a, b, on: !!on }; this._emit() }
+  setLoop(a, b, on) {
+    const was = this.loop
+    const from = this._wholeChord(a), to = this._wholeChord(b)
+    if (!(b > a && to <= from)) { a = from; b = to }   // shorter than a chord's own spread: as it was asked
+    this.loop = { a, b, on: !!on }
+    // sound is queued up to the loop's end, and a recording stops there: an end that moves while the song runs starts the queue
+    // again. Nothing jumps, so rev stays.
+    if (this.clockRunning && (was.on !== this.loop.on || (this.loop.on && was.b !== b))) this.epoch++
+    // waiting on a note the loop no longer reaches: it could never be left by playing the loop, so go round now
+    if (this.waiting && this._waitGroup && this._pastLoop(this._waitGroup.time)) { this._loopBack(); return }
+    this._emit()
+  }
   setCountIn(beats) { this.countIn = beats; this._emit() }
   setMetronome(on) { this.metronome.on = on; this._emit() }
   setWindowStart(s) {
@@ -549,21 +629,20 @@ export class Player {
     if (!this.clockRunning) return this.snapshot()
     const pos = this.currentPosition()
 
+    // wait mode: stop at the next required group. Going by the groups in turn
+    // (not a time window) means a late frame still snaps back to the one it passed.
+    // It comes before the loop, or a late frame over the loop's end would skip its last notes.
+    if (this.mode === 'PRACTISE' && this.advancement !== 'continuous' && this.now() >= this._countInUntil) {
+      for (let next; (next = this._groups[this._groupIndex]) && pos >= next.time - 0.005 && !this._pastLoop(next.time); this._groupIndex++) {
+        const pending = this._pending(next)
+        if (pending.length) { this._enterWait(next, pending); return this.snapshot() }
+      }
+    }
+
     // loop
     if (this.loop.on && this.loop.a != null && this.loop.b != null && pos >= this.loop.b) {
       this._loopBack()
       return this.snapshot()
-    }
-
-    // wait mode: stop at the next required group. Checking only the next group
-    // (not a time window) means a late frame still snaps back to it.
-    if (this.mode === 'PRACTISE' && this.advancement !== 'continuous' && this.now() >= this._countInUntil) {
-      const next = this._groups[this._groupIndex]
-      if (next && pos >= next.time - 0.005) {
-        const pending = next.notes.filter((n) => !this._isHit(n))
-        if (pending.length) { this._enterWait(next, pending); return this.snapshot() }
-        this._groupIndex++
-      }
     }
 
     // missed notes roll off
@@ -578,8 +657,14 @@ export class Player {
   // Next wait point in song time, so the scheduler never plays past it.
   nextWaitTime() {
     if (this.mode !== 'PRACTISE' || this.advancement === 'continuous') return Infinity
-    const next = this._groups[this._groupIndex]
-    return next ? next.time : Infinity
+    // A group can already be satisfied before tick reaches its time. Keep the
+    // audio running through it, but stop for any remaining note of a chord.
+    for (let i = this._groupIndex; i < this._groups.length; i++) {
+      const next = this._groups[i]
+      if (this._pastLoop(next.time)) break
+      if (next.notes.some((n) => !this._isHit(n))) return next.time
+    }
+    return Infinity
   }
 
   _isHit(note) {
@@ -603,6 +688,8 @@ export class Player {
     const group = this._waitGroup
     this.waiting = false
     this.playing = true
+    // Speed changes made while stopped start counting with the next attack.
+    this.minRate = Math.min(this.minRate, this.rate)
     this.position = group ? group.time : this.position
     this._countInUntil = 0
     this._anchorAt = this.now()
@@ -610,6 +697,7 @@ export class Player {
     this.needPitches.clear()
     if (group) { this._groupIndex = this._groups.indexOf(group) + 1; this._waitGroup = null }
     this.epoch++
+    this.attackEpoch = this.epoch
     this._emit()
     this.onJudgement({ kind: 'resume' })
   }
@@ -630,11 +718,11 @@ export class Player {
       return res || { kind: 'waitHit', pitch }
     }
     // A wrong key while the song waits: the notes still to find will count as
-    // hinted. Keys the song itself has at this moment (the other hand, played
+    // hinted. Keys the song itself has at this moment (the other hand or a part the app plays, played
     // along) and notes of this group already found are not wrong.
     if (this.waiting && this._waitGroup) {
       const t = this._waitGroup.time
-      const inSong = this.song.notes.some((n) => n.pitch === pitch && Math.abs(n.start - t) < WINDOWS.edge)
+      const inSong = this.everyNote().some((n) => n.pitch === pitch && Math.abs(n.start - t) < WINDOWS.edge)
       if (!inSong) {
         markWrong(this.score, this._waitGroup.notes)
         this.onJudgement({ kind: 'wrong', pitch })
@@ -645,7 +733,7 @@ export class Player {
       // signed song time: just before the downbeat it is slightly negative, so an
       // early press on the first note is judged 'early', not ignored
       const t = this._anchorPos + (this.now() - this.outputLatency() - this._anchorAt) * this.rate
-      const res = judgeHit(this.score, pitch, t)
+      const res = judgeHit(this.score, pitch, t, this.rate, this._loopLimit())
       if (res) { this.onJudgement(res); return res }
     }
     this.onJudgement({ kind: 'free', pitch })
@@ -667,10 +755,14 @@ export class Player {
   }
 
   // ---------- render snapshot ----------
+  // Inside a loop only the notes that start in it: one held over from before it is not played again when the loop goes round.
+  // Waiting on the loop's first note stands a hair before it (_enterWait), and is inside too.
   activeNotes(pos = this.currentPosition()) {
+    const { on, a, b } = this.loop
+    const since = on && a != null && b != null && pos >= a - 0.031 && pos <= b ? a - 1e-4 : -Infinity
     const notes = this.speedNotes
     const idx = this._noteIndex()
-    if (!idx.sorted) return notes.filter((n) => pos >= n.start - 1e-4 && pos < n.start + n.dur)
+    if (!idx.sorted) return notes.filter((n) => n.start >= since && pos >= n.start - 1e-4 && pos < n.start + n.dur)
     // notes sorted by start: nothing from `end` on has begun, and nothing before `from` is still sounding
     let lo = 0, hi = notes.length
     while (lo < hi) { const mid = (lo + hi) >>> 1; if (pos >= notes[mid].start - 1e-4) lo = mid + 1; else hi = mid }
@@ -682,7 +774,7 @@ export class Player {
       const b = (i / NOTE_BLOCK) | 0
       const stop = Math.min(end, (b + 1) * NOTE_BLOCK)
       if (!(pos < idx.blocks[b])) { i = stop; continue }   // nothing in this block reaches pos
-      for (; i < stop; i++) { const n = notes[i]; if (pos < n.start + n.dur) out.push(n) }
+      for (; i < stop; i++) { const n = notes[i]; if (n.start >= since && pos < n.start + n.dur) out.push(n) }
     }
     return out
   }
@@ -708,18 +800,29 @@ export class Player {
   }
 
   // The next note group (native: lookahead 2.0 s, at most one group).
+  // Near the end of a loop that is the group the loop starts with.
   upcomingNotes(pos = this.currentPosition()) {
-    const lead = 2.0
+    const { on, a, b } = this.loop
+    if (on && a != null && b != null && pos <= b) {
+      // waiting a hair before the loop's first note is in the loop too: nothing before it comes next
+      const inside = this._groupAfter(pos >= a - 0.031 && pos < a ? a - 2e-4 : pos, Infinity, b - 1e-4)
+      return inside.length ? inside.filter((n) => n.start - pos <= LOOKAHEAD) : this._groupAfter(a - 2e-4, Infinity, b - 1e-4).filter((n) => b - pos + n.start - a <= LOOKAHEAD)
+    }
+    return this._groupAfter(pos, LOOKAHEAD)
+  }
+  _groupAfter(pos, lead, limit = Infinity) {
     const out = []
     const notes = this.speedNotes
-    let from = 0
-    if (this._noteIndex().sorted) {   // sorted: the notes at or before pos + 1e-4 are all skipped, so start after them
-      let hi = notes.length
-      while (from < hi) { const mid = (from + hi) >>> 1; if (notes[mid].start <= pos + 1e-4) from = mid + 1; else hi = mid }
+    if (!this._noteIndex().sorted) {   // out of order: the earliest of them all, not the first in the list
+      const later = notes.filter((n) => n.start > pos + 1e-4 && n.start < limit).sort((x, y) => x.start - y.start)
+      return later.filter((n) => n.start <= later[0].start + 1e-3 && n.start - pos <= lead)
     }
+    let from = 0, hi = notes.length    // the notes at or before pos + 1e-4 are all skipped, so start after them
+    while (from < hi) { const mid = (from + hi) >>> 1; if (notes[mid].start <= pos + 1e-4) from = mid + 1; else hi = mid }
     let t = null
     for (let i = from; i < notes.length; i++) {
       const n = notes[i]
+      if (n.start >= limit) break
       if (n.start <= pos + 1e-4) continue
       if (t == null) t = n.start
       if (n.start > t + 1e-3) break
@@ -764,6 +867,12 @@ export class Player {
 // What the window parts look like right now (their starts move with the octave buttons), to tell a cached list is stale.
 function partsKey(parts) {
   return parts ? parts.map((p) => p.at + ':' + p.start).join('|') : ''
+}
+
+// Song seconds until the note is played; round the loop when it lies behind the playhead (upcomingNotes near a loop's end).
+export function timeUntil(n, snap) {
+  const away = n.start - snap.position, l = snap.loop
+  return away < 0 && l?.on && l.a != null && l.b != null ? Math.max(0, l.b - snap.position + n.start - l.a) : Math.max(0, away)
 }
 
 // Pick the window of `keys` keys that covers the most notes, aligned to an octave.

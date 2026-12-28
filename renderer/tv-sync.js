@@ -233,22 +233,33 @@ function maxDurOf(notes) {
   durCache.set(notes, { len: notes.length, maxDur })
   return maxDur
 }
-export function activeNotes(notes, pos) {
+// loop: { a, b } or null; inside it only the notes that start in it.
+export function activeNotes(notes, pos, loop = null) {
   if (!Array.isArray(notes) || !isNum(pos)) return []
   const maxDur = maxDurOf(notes)
+  const since = loop && pos >= loop.a - 0.031 && pos <= loop.b ? loop.a - 1e-4 : -Infinity   // 0.031: the phone waits a hair before a note
   const out = []
   // a note sounds only if it started after pos - maxDur, so the scan can start there (a long note may
   // have begun well before pos)
   for (let i = lowerBound(notes, pos - maxDur - EPS, byStart); i < notes.length; i++) {
     const n = notes[i]
     if (n.start > pos + EPS) break
-    if (pos >= n.start - EPS && pos < n.start + n.dur) out.push(n)
+    if (n.start >= since && pos >= n.start - EPS && pos < n.start + n.dur) out.push(n)
   }
   return out
 }
 
-// The next note group (at most LEAD seconds ahead) after `pos` (player.js upcomingNotes).
-export function upcomingNotes(notes, pos) {
+// The next note group (at most LEAD seconds ahead) after `pos` (player.js upcomingNotes). loop: { a, b } or null; near its end the next
+// group is the one it starts with.
+export function upcomingNotes(notes, pos, loop = null) {
+  if (loop && Array.isArray(notes) && isNum(pos) && pos <= loop.b) {
+    const inside = (n) => n.start < loop.b - 1e-4
+    const next = groupAfter(notes, pos >= loop.a - 0.031 && pos < loop.a ? loop.a - 2e-4 : pos, Infinity).filter(inside)
+    return next.length ? next.filter((n) => n.start - pos <= LEAD) : groupAfter(notes, loop.a - 2e-4, Infinity).filter((n) => inside(n) && loop.b - pos + n.start - loop.a <= LEAD)
+  }
+  return groupAfter(notes, pos, LEAD)
+}
+function groupAfter(notes, pos, lead) {
   const out = []
   if (!Array.isArray(notes) || !isNum(pos)) return out
   let i = upperBound(notes, pos + EPS, byStart)
@@ -257,7 +268,7 @@ export function upcomingNotes(notes, pos) {
   for (; i < notes.length; i++) {
     const n = notes[i]
     if (n.start > t + 1e-3) break
-    if (n.start - pos <= LEAD) out.push(n)
+    if (n.start - pos <= lead) out.push(n)
   }
   return out
 }

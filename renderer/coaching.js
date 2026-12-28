@@ -12,9 +12,14 @@ const MESSAGES = Object.freeze({
   mismatch: 'Right note, different observed finger'
 })
 
+// Offsets are measured in whole row lengths. Keep roughly the same reach
+// across the keys when two boards are joined or the player uses a longer piano.
+export const airwaveMaxOff = (count) => 0.12 * 24 / Math.max(24, count || 0)
+
 export function attributeFingering(event, options = {}) {
   const { pitch, note, keys, observation, now } = event
-  const { maxAgeMs = 200, minConfidence = 0.8, maxOff = 0.12, ambiguityRatio = 0.15 } = options
+  const rowLimit = observation?.source === 'ultraleap' ? airwaveMaxOff(keys?.length) : 0.12
+  const { maxAgeMs = 200, minConfidence = 0.8, maxOff = rowLimit, ambiguityRatio = 0.15 } = options
   // an experimental non-camera source names itself in the messages that mention the sensor
   const sensor = event.observation?.source === 'ultraleap' ? 'Airwave sensor' : null
   const result = (reason, observed = null) => ({

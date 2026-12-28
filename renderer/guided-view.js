@@ -10,11 +10,20 @@ export function el(doc, tag, cls, text) {
 }
 
 export function createGuidedView(doc, actions) {
-  const button = el(doc, 'button', 'ghost guided-btn hidden', 'Guided practice')
+  // in the player's top bar, left of More: words where there is room, else the icon (player.css)
+  const button = el(doc, 'button', 'hudbtn guided-btn hidden')
+  if (doc.createElementNS) {
+    const svg = doc.createElementNS('http://www.w3.org/2000/svg', 'svg'), use = doc.createElementNS('http://www.w3.org/2000/svg', 'use')
+    svg.setAttribute('aria-hidden', 'true'); use.setAttribute('href', '#i-steps')
+    svg.append(use); button.append(svg)
+  }
+  button.append(el(doc, 'span', 'lbl', 'Guided practice'))
+  button.title = 'Guided practice'
+  button.setAttribute('aria-label', 'Guided practice')
   button.type = 'button'
   button.setAttribute('aria-haspopup', 'dialog')
   button.addEventListener('click', actions.open)
-  const bar = doc.querySelector('.player-bottom')
+  const bar = doc.querySelector('.top-actions')
   if (bar) bar.appendChild(button)
   const root = el(doc, 'div', 'guided hidden')
   root.setAttribute('role', 'dialog')

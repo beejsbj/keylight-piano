@@ -1,13 +1,14 @@
 import { downloadFile } from './download.js'
 
-const text = (value) => String(value ?? '').slice(0, 160).replace(/[\r\n\t]/g, ' ')
+import { sanitizeText } from './sanitize-text.js'
+const text = (value) => sanitizeText(String(value ?? ''), 160)
 const ports = (list) => (list || []).map((port) => `${text(port.name) || 'Unnamed port'} (${text(port.state) || 'unknown'})`).join(', ') || 'None'
 const milliseconds = (seconds) => Number.isFinite(seconds) && seconds > 0 ? (seconds * 1000).toFixed(1) + ' ms' : 'Not reported'
 
 function nativeLogLines(entries) {
   if (!Array.isArray(entries)) return []
   return entries.slice(-20).filter((entry) => typeof entry?.message === 'string').map((entry) => {
-    const source = /^[\w.-]+\.(?:js|mjs|html)$/.test(entry.source) ? entry.source : ''
+    const source = /^[\w.-]+\.(?:js|mjs|html)$/.test(entry.source) ? text(entry.source) : ''
     const location = source && Number.isInteger(entry.line) ? source + ':' + entry.line : source
     const details = [location, Number.isInteger(entry.code) ? 'code ' + entry.code : ''].filter(Boolean)
     return '- ' + text(entry.message) + (details.length ? ' (' + details.join(', ') + ')' : '')
@@ -46,7 +47,7 @@ export function diagnosticReport(snapshot) {
     ...(failures.length ? failures : ['None recorded']),
     ...(nativeLog.length ? ['', 'Native log:', ...nativeLog] : []),
     '',
-    'This report contains port names and the settings above. It excludes music, recordings,',
+    'Check these port names and messages for personal details. The report excludes music, recordings,',
     'device serial fields, local file paths, song titles, progress, and payment information.',
     'Nothing is sent automatically. Review it before sharing.'
   ].join('\n')

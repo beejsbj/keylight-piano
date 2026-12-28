@@ -34,6 +34,11 @@ const CTX_KEY = /^(both|left|right)\.(song|part)\.(all|keys\d{1,3})(\.(timed|wai
 const bestContext = (v) => plain(v) && Object.keys(v).length <= CTX_LIMIT && Object.keys(v).every((k) => CTX_KEY.test(k)) &&
   Object.values(v).every((e) => plain(e) && percent(e.acc) && stars(e.stars) && isNum(e.rate) && e.rate >= 0 && e.rate <= 4 && count(e.keys) && e.keys <= 128 && isNum(e.at))
 const bookmarkList = (v) => Array.isArray(v) && v.length <= MAX_BOOKMARKS && v.every(isBookmark) && new Set(v.map((b) => b.id)).size === v.length
+// airCalib.w, the full-row correction (leap.js rowCorrection holds the real limits and is applied on load: values out of
+// range fall back to the two or three measured keys). Here only the shape counts, so one odd experimental value cannot
+// block a whole restore, and a later version's format passes through untouched.
+const offsets = (v) => Array.isArray(v) && v.length <= 9 && v.every(isNum)
+const rowWalk = (w) => w == null || (plain(w) && count(w.v) && (w.v !== 1 || (offsets(w.d) && offsets(w.y))))
 const step = (v) => plain(v) && bool(v.passed) && positive(v.best) && v.best <= 1 && count(v.tries)
 
 const settingChecks = {
@@ -51,7 +56,9 @@ const settingChecks = {
   kbBaseFor: (v) => mapOf(v, isNum),
   kbPair: (v) => mapOf(v, (p) => plain(p) && (p.side === 0 || p.side === 1) && isNum(p.low)),
   kbOwnColours: (v) => idMap(v, (j) => plain(j) && mapOf(j.values, isNum) && mapOf(j.written, isNum) && bool(j.dirty) && isNum(j.at)),
-  airCalib: (v) => v === null || (plain(v) && [v.a, v.b].every((p) => plain(p) && isNum(p.x) && isNum(p.y) && isNum(p.z) && isNum(p.f)) && (v.lift === undefined || v.lift === 1 || v.lift === -1) && (v.n === undefined || Number.isInteger(v.n))),
+  airCalib: (v) => v === null || (plain(v) && (v.c == null ? [v.a, v.b] : [v.a, v.b, v.c]).every((p) => plain(p) && isNum(p.x) && isNum(p.y) && isNum(p.z) && isNum(p.f)) &&
+    (v.lift === undefined || v.lift === 1 || v.lift === -1) && (v.n === undefined || Number.isInteger(v.n)) &&
+    (v.keyboardId == null || typeof v.keyboardId === 'string') && rowWalk(v.w)),
   camCalib: (v) => v === null || (plain(v) && point(v.a) && point(v.b)),
   freeScale: (v) => plain(v) && isNum(v.root) && count(v.idx),
   // the setup's level answer and the hand placement guide (hand-guide.js)

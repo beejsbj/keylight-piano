@@ -2,13 +2,16 @@
 // and the Windows app. This keeps the split honest, so the iOS shell never leaks onto a desktop window and the desktop never edits the iOS look:
 //   - studio.css is the LAST stylesheet in index.html (and in the iOS bundle), where ios.css used to be
 //   - every top-level rule sits under a /* LOOK */, /* SHELL */ or /* DESKTOP */ tag
-//   - SHELL rules start with html.ios only; LOOK rules with html.studio; DESKTOP rules with html.studio:not(.ios), and DESKTOP comes last
+//   - SHELL rules start with html.ios only; LOOK rules with html.studio; DESKTOP rules with html.studio:not(.ios,.android), and DESKTOP comes last
 //   - no LOOK rule carries a phone sizing or a phone media query (touch heights, orientation, small windows)
 //   - the class studio is shipped by index.html and taken off by fx.js, the Android build and the iOS bundle adds ios beside it
+//   - the one exception is the opt-in Android beta (-PkeylightStudioBeta=true, off by default): it keeps the class, adds android beside it and
+//     links android/studio-android.css after studio.css; fx.js is run here for real over that matrix
 // Run: node scripts/test-studio-scope.js
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
+const vm = require('node:vm')
 const root = path.join(__dirname, '..')
 const read = (...p) => fs.readFileSync(path.join(root, ...p), 'utf8')
 
@@ -24,7 +27,41 @@ assert.match(read('main.js'), /width: 1280, height: 820, backgroundColor: '#0a0b
 
 // ---- the class studio: kept on the desktop and iOS, taken off for Android and ?studio=0 before the first paint
 const fx = read('renderer', 'fx.js')
-assert.match(fx, /params\.get\('studio'\) === '0'/); assert.match(fx, /params\.get\('platform'\) === 'android'/); assert.match(fx, /\/Android\/i\.test\(navigator\.userAgent\)\) root\.classList\.remove\('studio'\)/)
+assert.match(fx, /params\.get\('studio'\) === '0' \|\| \(!beta && \(params\.get\('platform'\) === 'android' \|\| \/Android\/i\.test\(navigator\.userAgent\)\)\)\) root\.classList\.remove\('studio'\)/)
+// fx.js run for real: which pages keep class studio, and what the Full / Lite choice does
+function runFx({ search = '', userAgent = 'Mozilla/5.0 (Macintosh)', beta = false, fx: choice, reduced = false } = {}) {
+  const classes = new Set(beta ? ['studio', 'android'] : ['studio'])
+  const root = {
+    dataset: beta ? { studioBeta: '1' } : {},
+    classList: { remove: (c) => classes.delete(c), toggle: (c, on) => (on ? classes.add(c) : classes.delete(c)), contains: (c) => classes.has(c) }
+  }
+  const window = {}
+  vm.runInNewContext(fx, {
+    document: { documentElement: root }, window, location: { search }, navigator: { userAgent }, URLSearchParams,
+    localStorage: { getItem: () => (choice ? JSON.stringify({ fx: choice }) : null) },
+    matchMedia: () => ({ matches: reduced, addEventListener() {} })
+  })
+  return { studio: classes.has('studio'), lite: classes.has('fx-lite'), set: (v) => { window.keylightSetFx(v); return classes.has('fx-lite') } }
+}
+const phone = 'Mozilla/5.0 (Linux; Android 15; wv) KeylightAndroid/1'
+for (const [name, options, studio] of [
+  ['desktop', {}, true],
+  ['desktop ?studio=0', { search: '?studio=0' }, false],
+  ['?platform=android without the marker', { search: '?platform=android' }, false],
+  ['Android without the marker', { userAgent: phone }, false],
+  ['Android without the marker ?studio=0', { userAgent: phone, search: '?studio=0' }, false],
+  ['Android beta', { userAgent: phone, beta: true }, true],
+  ['Android beta ?platform=android', { search: '?platform=android', beta: true }, true],
+  ['Android beta ?studio=0', { userAgent: phone, beta: true, search: '?studio=0' }, false]
+]) assert.equal(runFx(options).studio, studio, 'class studio: ' + name)
+for (const beta of [false, true]) {
+  assert.equal(runFx({ userAgent: phone, beta }).lite, true, 'Android starts in Lite, beta ' + beta)
+  assert.equal(runFx({ userAgent: phone, beta, fx: 'full' }).lite, false, 'the Full choice holds on Android, beta ' + beta)
+  assert.equal(runFx({ userAgent: phone, beta, fx: 'full', reduced: true }).lite, true, 'reduced transparency beats Full, beta ' + beta)
+  const page = runFx({ userAgent: phone, beta })
+  assert.equal(page.set('full'), false); assert.equal(page.set('lite'), true)
+}
+assert.equal(runFx({}).lite, false, 'the desktop starts in Full'); assert.equal(runFx({ fx: 'lite' }).lite, true)
 assert.match(read('renderer', 'platform.js'), /export const STUDIO = typeof document !== 'undefined' && !!document\.documentElement\?\.classList\.contains\('studio'\)/, 'STUDIO reads the class and is safe without a document')
 // the native bundles live in the private repository; the public desktop source checks the page only
 const exists = (...p) => fs.existsSync(path.join(root, ...p))
@@ -33,6 +70,36 @@ if (exists('android', 'app', 'build.gradle')) {
   assert.match(gradle, /index\.text\.contains\(' class="studio"'\)\) throw new GradleException/, 'the Android build fails if the class is missing')
   assert.match(gradle, /index\.text = index\.text\.replace\(' class="studio"', ''\)/, 'the Android build strips class="studio"')
   assert.match(gradle, /exclude 'fonts\/SourceSerif4\*'/, 'the Android bundle leaves the desktop title font out')
+
+  // the beta is opt-in: off unless the property says exactly true, and the normal build strips the class and stops there
+  assert.match(gradle, /def studioBeta = \(findProperty\('keylightStudioBeta'\) \?: 'false'\)\.toString\(\) == 'true'/, 'off by default')
+  assert.match(gradle, /if \(!studioBeta\) \{\s*index\.text = index\.text\.replace\(' class="studio"', ''\)\s*return\s*\}/, 'the default build strips and returns before any beta change')
+  assert.match(gradle, /inputs\.property 'keylightStudioBeta', studioBeta/, 'switching the flag rebuilds the bundle')
+  assert.match(gradle, /if \(studioBeta\) from\('\.\.\/studio-android\.css'\) \{ into 'renderer' \}/, 'the Android sheet is packaged only for the beta')
+  assert.equal(gradle.match(/from\([^)]*studio-android\.css/g).length, 1, 'and nowhere else')
+  // the page the beta build writes: the same two literal replacements, applied to the real index.html
+  const literal = (re) => { const m = gradle.match(re); assert.ok(m, 'build.gradle has ' + re); return m[1] }
+  const htmlTag = literal(/def htmlTag = '([^']*)'/), studioLink = literal(/def studioLink = '([^']*)'/)
+  const betaTag = literal(/index\.text\.replace\(htmlTag, '([^']*)'\)/)
+  const extra = literal(/index\.text\.replace\(studioLink, studioLink \+ '([^']*)'\)/).replace('\\n', '\n')
+  assert.ok(html.includes(htmlTag) && html.includes(studioLink), 'index.html has both anchors')
+  const betaPage = html.replace(htmlTag, betaTag).replace(studioLink, studioLink + extra)
+  assert.match(betaPage, /<html lang="en" class="studio android" data-studio-beta="1">/, 'classes and marker are on <html> before the first paint')
+  assert.deepEqual(betaPage.match(/<link rel="stylesheet" href="[^"]+">/g).slice(-2), ['<link rel="stylesheet" href="studio.css">', '<link rel="stylesheet" href="studio-android.css">'], 'the Android sheet follows studio.css')
+  assert.ok(!html.includes('studio-android.css'), 'the shared page never links it')
+
+  // a beta installs beside the app (debug only); the release identity and its signing guard are as before
+  assert.match(gradle, /applicationId 'org\.keylight\.piano'\n/)
+  assert.equal(gradle.match(/applicationIdSuffix/g).length, 1)
+  assert.match(gradle, /debug \{[^}]*if \(studioBeta\) applicationIdSuffix '\.studiobeta'[^}]*\}\s*release \{/, 'the suffix is a debug one')
+  assert.match(gradle, /def versionSuffix = studioBeta \? '-studio-beta' : ''/)
+  assert.match(gradle, /if \(channel != 'closed-test'\) throw new GradleException/)
+  assert.match(gradle, /versionName\(keylightVersion \+ \(releaseRequested \? '-' \+ channel : '-android-dev'\) \+ versionSuffix\)/)
+  assert.match(gradle, /if \(!releaseKeystore \|\| !file\(releaseKeystore\)\.isFile\(\) \|\| !releasePassword\) \{\s*throw new GradleException/, 'release still needs the upload keystore')
+  assert.match(gradle, /buildConfigField 'boolean', 'STUDIO_BETA', studioBeta\.toString\(\)/)
+  const activity = read('android', 'app', 'src', 'main', 'java', 'org', 'keylight', 'piano', 'MainActivity.java')
+  assert.match(activity, /int pageColor = BuildConfig\.STUDIO_BETA \? 0xFF0A0B0F : 0xFF080B20;\s*content\.setBackgroundColor\(pageColor\)/, 'the frame behind the system bars is ebony in the beta only')
+  assert.match(activity, /web = new WebView\(this\);\s*if \(BuildConfig\.STUDIO_BETA\) web\.setBackgroundColor\(pageColor\)/, 'the beta WebView has the same pre-paint colour')
 }
 if (exists('ios', 'scripts', 'bundle-renderer.sh')) {
   const bundler = read('ios', 'scripts', 'bundle-renderer.sh')
@@ -117,12 +184,13 @@ const bad = { shell: [], look: [], desktop: [] }
 for (const r of rules) {
   if (r.at) continue
   if (r.tag === 'SHELL' && !/^html\.ios\b/.test(r.selector)) bad.shell.push(r.selector)
-  if (r.tag === 'LOOK' && !(/^html\.studio\b(?!:not\(\.ios\))/.test(r.selector) && !/\bios\b/.test(r.selector.replace(/\.ios-/g, '')))) bad.look.push(r.selector)
-  if (r.tag === 'DESKTOP' && !r.selector.startsWith('html.studio:not(.ios)')) bad.desktop.push(r.selector)
+  if (r.tag === 'LOOK' && !(/^html\.studio\b(?!:not\(\.ios|\.android)/.test(r.selector) && !/\bios\b/.test(r.selector.replace(/\.ios-/g, '')))) bad.look.push(r.selector)
+  if (r.tag === 'DESKTOP' && !r.selector.startsWith('html.studio:not(.ios,.android)')) bad.desktop.push(r.selector)
 }
 assert.deepEqual(bad.shell, [], 'SHELL rules use only html.ios')
 assert.deepEqual(bad.look, [], 'LOOK rules use html.studio and never name ios')
-assert.deepEqual(bad.desktop, [], 'DESKTOP rules all start with html.studio:not(.ios)')
+assert.deepEqual(bad.desktop, [], 'DESKTOP rules all start with html.studio:not(.ios,.android)')
+assert.ok(rules.filter((r) => r.tag === 'DESKTOP' && !r.at).every((r) => !/:not\(\.ios\)/.test(r.selector)), 'no selector in a DESKTOP list leaves Android in')
 const tags = rules.map((r) => r.tag)
 assert.ok(tags.includes('DESKTOP') && tags.lastIndexOf('LOOK') < tags.indexOf('DESKTOP') && tags.lastIndexOf('SHELL') < tags.indexOf('DESKTOP'), 'the DESKTOP section is the end of the file')
 assert.ok(rules.filter((r) => r.tag === 'SHELL').length > 150 && rules.filter((r) => r.tag === 'LOOK').length > 300, 'both halves are well populated')
@@ -147,17 +215,17 @@ assert.ok(!/--fs-body-0/.test(lookTokens) && !/--sat:/.test(shellTokens), 'the t
 // the desktop section
 const desktopCss = css.slice(css.indexOf('DESKTOP: the Mac and Windows app'))
 assert.match(desktopCss, /@font-face \{[^}]*font-family: "Source Serif 4"[^}]*fonts\/SourceSerif4-latin\.woff2/, 'Source Serif 4 is declared')
-assert.match(desktopCss, /html\.studio:not\(\.ios\) \{ --title-serif: "Source Serif 4"/, 'it is the title face on the desktop only')
-assert.match(desktopCss, /html\.studio:not\(\.ios\):not\(\.apple\) \{ --font: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; \}/, 'the Windows stack is keyed on not-Apple, never on .win')
+assert.match(desktopCss, /html\.studio:not\(\.ios,\.android\) \{ --title-serif: "Source Serif 4"/, 'it is the title face on the desktop only')
+assert.match(desktopCss, /html\.studio:not\(\.ios,\.android\):not\(\.apple\) \{ --font: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; \}/, 'the Windows stack is keyed on not-Apple, never on .win')
 assert.ok(!/html\.win/.test(css.replace(/\/\*[\s\S]*?\*\//g, '')), 'nothing in studio.css keys on html.win (app.js adds it late)')
-assert.match(desktopCss, /#nav button\.on, html\.studio:not\(\.ios\) #nav\.has-ind button\.on \{ background: var\(--raised\); color: var\(--ivory\)/, 'the active sidebar item is the raised key')
+assert.match(desktopCss, /#nav button\.on, html\.studio:not\(\.ios,\.android\) #nav\.has-ind button\.on \{ background: var\(--raised\); color: var\(--ivory\)/, 'the active sidebar item is the raised key')
 assert.match(desktopCss, /@media \(hover: hover\) and \(pointer: fine\) \{[\s\S]*?#nav button:not\(\.on\):hover/, 'sidebar hover is for a mouse only')
 assert.match(desktopCss, /\.home-top \{ display: block; \}/, 'Today is one line: Home does not split into two columns')
 assert.match(desktopCss, /:hover:not\(:disabled\):not\(:active\) \{ background: var\(--accent-hover\); box-shadow: inset 0 1px 0 #fff/, 'the ivory key keeps its catch-light on hover')
 assert.match(desktopCss, /#dropOverlay \{ background: var\(--scrim\); border: 0; box-shadow: inset 0 0 0 1px rgba\(242, 239, 232/, 'the drop overlay is an ebony scrim with an ivory hairline')
 assert.match(desktopCss, /scrollbar-color: rgba\(242, 239, 232[^}]*scrollbar-width: thin/, 'scrollbars follow the page')
 assert.ok(!/::-webkit-scrollbar/.test(desktopCss.replace(/\/\*[\s\S]*?\*\//g, '')), 'no ::-webkit-scrollbar rule: Chromium 121+ ignores it once scrollbar-color is set')
-assert.match(desktopCss, /html\.studio:not\(\.ios\) select option \{ background: var\(--chassis\); color: var\(--ivory\); \}/, 'native select options have their own colours')
+assert.match(desktopCss, /html\.studio:not\(\.ios,\.android\) select option \{ background: var\(--chassis\); color: var\(--ivory\); \}/, 'native select options have their own colours')
 for (const r of rules.filter((x) => x.tag === 'DESKTOP' && !x.at && x.media && /hover/.test(x.media))) assert.ok(/hover: hover\) and \(pointer: fine/.test(r.media), 'hover is gated: ' + r.selector)
 for (const r of rules.filter((x) => x.tag === 'DESKTOP' && !x.at && /:hover/.test(x.selector) && !/::-webkit-scrollbar/.test(x.selector))) assert.ok(r.media && /hover: hover/.test(r.media), 'a :hover rule is behind (hover: hover): ' + r.selector)
 assert.ok(fs.existsSync(path.join(root, 'renderer', 'fonts', 'SourceSerif4-latin.woff2')) && /SIL OPEN FONT LICENSE Version 1\.1/.test(read('renderer', 'fonts', 'SourceSerif4-OFL.txt')), 'the font and its licence are in renderer/fonts')
@@ -172,10 +240,33 @@ assert.ok(!/animation:[^;]*infinite/.test(code) && !/@property/.test(code) && !/
 assert.ok(!/transition|animation|@keyframes/.test(desktopCss.replace(/\/\*[\s\S]*?\*\//g, '')), 'the DESKTOP section adds no motion at all (hover only changes colour, as before)')
 assert.ok(!/[–—]/.test(css), 'no en or em dashes in studio.css')
 
+// the Android beta's own sheet: Android only, colour and touch size, no motion, and no desktop font
+if (exists('android', 'studio-android.css')) {
+  const sheet = read('android', 'studio-android.css')
+  const own = rulesOf(sheet)
+  assert.ok(own.length > 20, 'the Android sheet is read')
+  assert.deepEqual(own.filter((r) => !r.selector.startsWith('html.studio.android')).map((r) => r.selector), [], 'every Android rule starts with html.studio.android')
+  const bare = sheet.replace(/\/\*[\s\S]*?\*\//g, '')
+  assert.ok(!/transition|animation|@keyframes|@font-face|Source Serif|url\(|[–—]/.test(bare), 'no motion, fonts or files')
+  const hover = own.filter((r) => r.selector.includes(':hover'))
+  assert.equal(hover.length, 1, 'only the touch lift reset may mention hover')
+  assert.equal(hover[0].media.trim(), '@media (hover: none)')
+  assert.match(hover[0].selector, /:hover:not\(:active\)$/)
+  assert.equal(hover[0].decls.trim(), 'transform: none;')
+  const dots = own.filter((r) => r.selector.endsWith('#kbStatus.on .dot'))
+  assert.ok(dots.some((r) => !r.media && r.decls.trim() === 'background: var(--ok);'))
+  assert.deepEqual(dots.filter((r) => /border|box-shadow/.test(r.decls)).map((r) => r.media.trim()), ['@media (min-width: 700px)'], 'the small keyboard keeps its cutout')
+  assert.ok(own.some((r) => r.selector.endsWith('select option') && /background: var\(--chassis\)/.test(r.decls)))
+  assert.ok(own.some((r) => r.selector.endsWith('.fx-lite .settings-jump') && r.decls.trim() === 'box-shadow: none;'))
+  assert.ok(!/(?:min-)?height:\s*(?:[0-9]|[1-3][0-9]|4[0-3])px/.test(bare), 'no target under 44px')
+  for (const id of ['.goal-ring.today-tile', '.kl-row', '#resClose', '#reminderTime']) assert.ok(own.some((r) => r.selector.includes(id) && /min-height:\s*(44|52)px/.test(r.decls)), 'touch size kept: ' + id)
+  assert.ok(own.some((r) => r.selector === 'html.studio.android.fx-lite #nav'), 'the tab bar is recoloured in Lite, the Android default')
+}
+
 // the other sheets that were html.ios are html.studio now, and only the touch size stayed html.ios
 const tvRemote = read('renderer', 'tv-remote.css')
-assert.ok(!/html\.ios[^\n]*\{[^}]*(background|color|box-shadow)/.test(tvRemote.replace(/html\.ios body\.tv-on\[data-screen="play"\] #screen-play \.guided-btn \{ min-height: 44px; \}/, '')), 'tv-remote.css: the look is html.studio')
-assert.match(tvRemote, /html\.ios body\.tv-on\[data-screen="play"\] #screen-play \.guided-btn \{ min-height: 44px; \}/, 'tv-remote.css: the touch size stays iOS only')
+assert.ok(!/html\.ios[^\n]*\{[^}]*(background|color|box-shadow)/.test(tvRemote.replace(/html\.ios body\.tv-on\[data-screen="play"\] #topbar \.guided-btn \{ min-height: 44px; \}/, '')), 'tv-remote.css: the look is html.studio')
+assert.match(tvRemote, /html\.ios body\.tv-on\[data-screen="play"\] #topbar \.guided-btn \{ min-height: 44px; \}/, 'tv-remote.css: the touch size stays iOS only')
 assert.match(read('renderer', 'onboarding.css'), /html\.studio #onboarding \.ob-actions \{ padding-bottom: var\(--s4\); \}/)
 assert.match(read('renderer', 'library.css'), /html:not\(\.ios\) #nav \.ios-tab-icon, html:not\(\.ios\) \.ios-symbol \{ display: none; \}/, 'the desktop still hides the iOS tab glyphs')
 

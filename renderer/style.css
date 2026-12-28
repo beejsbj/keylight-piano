@@ -1058,6 +1058,10 @@ body[data-screen="play"]:has(#sheetStrip:not(.hidden)):has(#camPip:not(.hidden))
 }
 .ly-now { font-size: 26px; font-weight: 600; letter-spacing: -.01em; min-height: 34px; transition: opacity .25s; }
 .ly-next { font-size: 16px; color: var(--chrome-muted); margin-top: 6px; min-height: 22px; }
+.ly-now, .ly-next {
+  overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2; overflow: hidden;
+}
 .ly-now.swap { animation: lyIn .35s var(--ease-out) both; }
 @keyframes lyIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 

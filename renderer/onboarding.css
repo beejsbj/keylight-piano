@@ -37,7 +37,7 @@
 #onboarding .ob-steps li.on { width: 24px; background: var(--accent); }
 #onboarding .ob-steps li.done { background: rgba(var(--accent-rgb), 0.45); }
 #onboarding .ob-steps li.hidden { display: none; }
-#onboarding[data-step="welcome"] .ob-bar { visibility: hidden; min-height: 0; height: 0; padding: 0; }
+#onboarding[data-step="welcome"] .ob-bar { display: none; }
 
 /* ---------- the hero: a flat lit keyboard, notes falling into it ---------- */
 #onboarding .ob-stage {
@@ -47,13 +47,15 @@
 }
 #onboarding[data-step="welcome"] .ob-stage { height: clamp(220px, 50vh, 460px); }
 #onboarding[data-step="pick"] .ob-stage { height: 0; }
+/* The safe insets and the text column both take space away from the keys.
+   Shrink the whites together and size each accidental from its own white key. */
 #onboarding .ob-keys {
-  --kw: min(30px, calc((100vw - 64px) / var(--white-keys, 14) - 4px));
+  --kw: 30px; max-width: calc(100% - 32px);
   display: flex; gap: 4px; padding: 10px 12px 0; transform: none; position: relative;
   border-radius: 18px 18px 0 0; background: linear-gradient(180deg, #161a2e, #0b0e1c);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 -20px 60px -30px rgba(var(--glow-rgb), 0.35);
 }
-#onboarding .ob-keys.long { --kw: min(16px, calc((100vw - 56px) / var(--white-keys, 28) - 2px)); gap: 2px; padding: 8px 10px 0; }
+#onboarding .ob-keys.long { --kw: 16px; gap: 2px; padding: 8px 10px 0; }
 #onboarding .ob-keys i {
   width: var(--kw); height: 64px; border-radius: 0 0 6px 6px; animation: none;
   background: linear-gradient(180deg, #f2f1ec, #dcdbd4); box-shadow: inset 0 -5px 0 rgba(0, 0, 0, 0.14);
@@ -63,13 +65,13 @@
 /* black keys: after C, D, F, G and A (the drawn keyboard starts on a C) */
 #onboarding .ob-keys i { position: relative; }
 #onboarding .ob-keys i:is(:nth-child(7n+1), :nth-child(7n+2), :nth-child(7n+4), :nth-child(7n+5), :nth-child(7n+6)):not(:last-child)::after {
-  content: ''; position: absolute; top: 0; right: calc(-0.3 * var(--kw) - 2px); z-index: 1; width: calc(0.6 * var(--kw)); height: 58%;
+  content: ''; position: absolute; top: 0; right: calc(-30% - 2px); z-index: 1; width: 60%; height: 58%;
   border-radius: 0 0 4px 4px; background: linear-gradient(180deg, #2a2f46, #0c0e1a); box-shadow: 0 2px 3px rgba(0, 0, 0, 0.5);
 }
-#onboarding .ob-keys.long i:is(:nth-child(7n+1), :nth-child(7n+2), :nth-child(7n+4), :nth-child(7n+5), :nth-child(7n+6)):not(:last-child)::after { right: calc(-0.3 * var(--kw) - 1px); }
+#onboarding .ob-keys.long i:is(:nth-child(7n+1), :nth-child(7n+2), :nth-child(7n+4), :nth-child(7n+5), :nth-child(7n+6)):not(:last-child)::after { right: calc(-30% - 1px); }
 #onboarding[data-step="welcome"] .ob-keys i { height: clamp(84px, 13vh, 132px); }
-#onboarding[data-step="welcome"] .ob-keys { --kw: min(34px, calc((100vw - 64px) / var(--white-keys, 14) - 4px)); }
-#onboarding[data-step="welcome"] .ob-keys.long { --kw: min(22px, calc((100vw - 56px) / var(--white-keys, 28) - 2px)); }
+#onboarding[data-step="welcome"] .ob-keys { --kw: 34px; }
+#onboarding[data-step="welcome"] .ob-keys.long { --kw: 22px; }
 
 /* welcome: six notes fall in the hand colours and light the key they land on */
 #onboarding .ob-rain { position: absolute; left: 50%; top: 0; bottom: var(--keys-h, 104px); width: var(--rw, 0px); transform: translateX(-50%); display: none; pointer-events: none; z-index: 0; }
@@ -116,7 +118,7 @@
   margin: 0; padding: var(--s5) 0 0; background: none; border: 0; border-radius: 0; box-shadow: none;
   backdrop-filter: none; -webkit-backdrop-filter: none; animation: none;
 }
-#onboarding .ob-head { text-align: left; }
+#onboarding .ob-head { text-align: left; overflow-wrap: anywhere; }
 #onboarding .ob-kicker { display: none; color: var(--accent); letter-spacing: .14em; font-size: var(--fs-caption); font-weight: 650; margin-bottom: var(--s2); }
 #onboarding .ob-step-title {
   margin: 0; font-family: var(--serif); font-weight: 500; letter-spacing: -.02em; line-height: 1.08;
@@ -129,6 +131,8 @@
 
 /* welcome: centred, the biggest headline */
 #onboarding[data-step="welcome"] .ob-card { padding-top: var(--s5); }
+#onboarding[data-step="welcome"] .ob-actions { position: static; flex: none; }
+#onboarding[data-step="pick"] .ob-body { padding-bottom: calc(var(--s4) + var(--sab, 0px)); }
 #onboarding[data-step="welcome"] .ob-head { text-align: center; }
 #onboarding[data-step="welcome"] .ob-kicker { display: block; }
 #onboarding[data-step="welcome"] .ob-step-title { font-size: calc(38px * var(--ts, 1)); }
@@ -151,6 +155,7 @@ html.studio #onboarding .ob-actions { padding-bottom: var(--s4); }   /* #onboard
 }
 #onboarding .ob-actions .primary:disabled { background: var(--surface-3); color: var(--faint); box-shadow: none; }
 #onboarding .ob-actions .primary.hidden, #onboarding .ob-actions .hidden { display: none; }
+#onboarding .ob-actions:not(:has(> button:not(.hidden))) { display: none; }
 #onboarding .ob-link {
   min-height: 44px; padding: 0 var(--s3); border: 0; border-radius: var(--r-pill); background: none; box-shadow: none;
   color: var(--accent); font: inherit; font-size: var(--fs-sub); font-weight: 600; cursor: pointer;
@@ -177,7 +182,7 @@ html.studio #onboarding .ob-actions { padding-bottom: var(--s4); }   /* #onboard
 #onboarding .kb-glyph svg .lit { fill: var(--accent); }
 #onboarding .kb-glyph svg .seam { fill: var(--accent); opacity: .5; }
 #onboarding .kb-opt[aria-checked="true"] .kb-glyph { background: rgba(var(--accent-rgb), 0.16); color: var(--text); }
-#onboarding .kb-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+#onboarding .kb-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; overflow-wrap: anywhere; }
 #onboarding .kb-text b { font-size: var(--fs-body); font-weight: 650; letter-spacing: -.005em; }
 #onboarding .kb-text small { color: var(--muted); font-size: var(--fs-sub); line-height: 1.35; }
 #onboarding .kb-text em { display: none; }
@@ -210,6 +215,41 @@ html.studio #onboarding .ob-actions { padding-bottom: var(--s4); }   /* #onboard
 
 #onboarding .ob-devices { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s2); }
 #onboarding .ob-devices:empty { display: none; }
+/* The direct Mac connection replaces the generic search hint for this keyboard. */
+#onboarding #obSearch:has(~ #obKeyboardLink:not(.hidden)) { display: none; }
+/* The direct link adds a row. Keep the action bar outside the scrolling
+   content so it can never cover the key test or troubleshooting controls. */
+@media (min-height: 541px) {
+  #onboarding[data-step="connect"]:has(#obKeyboardLink:not(.hidden)) .ob-stage {
+    height: clamp(52px, 10vh, 108px);
+  }
+  #onboarding[data-step="connect"]:has(#obKeyboardLink:not(.hidden)) .ob-card {
+    height: 100%; padding-top: var(--s3);
+  }
+  #onboarding[data-step="connect"]:has(#obKeyboardLink:not(.hidden)) .ob-body {
+    min-height: 112px; flex: 1 1 auto; overflow-y: auto;
+    padding-block: var(--s3); scroll-padding-block: var(--s3);
+  }
+  #onboarding[data-step="connect"]:has(#obKeyboardLink:not(.hidden)) .ob-actions {
+    position: static; flex: none; padding-top: var(--s2);
+  }
+}
+#onboarding [data-panel="connect"]:has(#obKeyboardLink:not(.hidden)) .ob-devices:not(:empty) {
+  margin-top: var(--s2);
+}
+#onboarding .keyboard-link, #screen-settings .keyboard-link {
+  display: flex; align-items: center; flex-wrap: wrap;
+  justify-content: space-between; gap: var(--s2) var(--s3);
+}
+#onboarding .keyboard-link { padding-block: var(--s3); }
+#onboarding .keyboard-link.hidden, #screen-settings .keyboard-link.hidden { display: none; }
+#onboarding .keyboard-link [role="status"], #screen-settings .keyboard-link [role="status"] {
+  flex: 1 1 200px; min-width: 0; max-width: 60ch; color: var(--muted);
+  font-size: var(--fs-sub); line-height: 1.45; overflow-wrap: anywhere;
+}
+#onboarding .keyboard-link button, #screen-settings .keyboard-link button {
+  min-height: 44px; height: auto; max-width: 100%; padding-block: 8px; white-space: normal;
+}
 #onboarding .ob-search:not(.hidden) + .ob-devices:not(:empty) { margin-top: var(--s3); }
 #onboarding .ob-dev { display: flex; align-items: center; gap: var(--s3); min-height: 68px; padding: var(--s3) var(--s3) var(--s3) var(--s4); border-radius: var(--r-md); background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); }
 #onboarding .ob-dev[data-tone="ok"] { background: linear-gradient(160deg, rgba(var(--ok-rgb), 0.12), rgba(var(--ok-rgb), 0.03)); box-shadow: inset 0 0 0 1px rgba(var(--ok-rgb), 0.4); }
@@ -298,6 +338,15 @@ html.studio #onboarding .ob-actions { padding-bottom: var(--s4); }   /* #onboard
   #onboarding[data-step="level"] .ob-card { padding-top: var(--s3); }
 }
 
+/* Studio has no falling notes to leave room for above the keys. On upright
+   screens, let the whole welcome scroll when enlarged text needs it. */
+@media (orientation: portrait), (min-height: 561px) {
+  html.studio #onboarding[data-step="welcome"] { overflow-y: auto; overscroll-behavior: contain; }
+  html.studio #onboarding[data-step="welcome"] .ob-stage { height: auto; margin-top: auto; padding: var(--s5) 0 var(--s1); }
+  html.studio #onboarding[data-step="welcome"] .ob-side { flex: none; margin-bottom: auto; overflow: visible; }
+  html.studio #onboarding[data-step="welcome"] .ob-card { min-height: 0; padding-top: clamp(20px, 4vh, 40px); }
+}
+
 /* ---------- phone on its side: headline on the left, the step on the right, the button always visible ---------- */
 @media (orientation: landscape) and (max-height: 560px) {
   #onboarding { --ob-col: 900px; }
@@ -313,17 +362,29 @@ html.studio #onboarding .ob-actions { padding-bottom: var(--s4); }   /* #onboard
   #onboarding .kb-glyph { width: 44px; height: 44px; }
   /* welcome: the hero on the left, the words and button on the right */
   #onboarding[data-step="welcome"] { flex-direction: row; }
-  #onboarding[data-step="welcome"] .ob-stage { height: auto; flex: 1 1 50%; justify-content: flex-end; }
+  #onboarding[data-step="welcome"] .ob-stage { height: auto; flex: 1 1 50%; min-width: 0; }
+  html.studio #onboarding[data-step="welcome"] .ob-stage { justify-content: center; padding-bottom: var(--sab, 0px); }
   #onboarding[data-step="welcome"] .ob-keys i { height: 96px; }
-  #onboarding[data-step="welcome"] .ob-keys { --kw: min(26px, calc((50vw - 48px) / var(--white-keys, 14) - 4px)); }
-  #onboarding[data-step="welcome"] .ob-keys.long { --kw: min(14px, calc((50vw - 40px) / var(--white-keys, 28) - 2px)); }
+  #onboarding[data-step="welcome"] .ob-keys { --kw: 26px; }
+  #onboarding[data-step="welcome"] .ob-keys.long { --kw: 14px; }
   #onboarding[data-step="welcome"] .ob-stage { --keys-h: 106px; --rw: calc(14 * (min(26px, calc((50vw - 48px) / 14 - 4px)) + 4px)); }
-  #onboarding[data-step="welcome"] .ob-side { flex: 1 1 50%; align-items: center; }
-  #onboarding[data-step="welcome"] .ob-card { display: flex; justify-content: center; min-height: 0; }
+  #onboarding[data-step="welcome"] .ob-side { flex: 1 1 50%; min-width: 0; align-items: flex-start; }
+  #onboarding[data-step="welcome"] .ob-card { display: flex; min-height: 0; margin-block: auto; }
   #onboarding[data-step="welcome"] .ob-body { flex-grow: 0; }
   #onboarding[data-step="welcome"] .ob-head { position: static; }
   #onboarding[data-step="welcome"] .ob-step-title { font-size: calc(32px * var(--ts, 1)); }
-  #onboarding[data-step="welcome"] .ob-actions { position: static; background: none; }
+  #onboarding[data-step="welcome"] .ob-actions { background: none; }
+  /* The choices can be a long list. Give Continue the space below the
+     question, where it stays reachable as the choices scroll past it. */
+  #onboarding[data-step="level"] .ob-card { grid-template-rows: auto 1fr; }
+  #onboarding[data-step="level"] .ob-head { grid-row: 1; position: static; }
+  #onboarding[data-step="level"] .ob-body { grid-row: 1 / span 2; padding-bottom: calc(var(--s4) + var(--sab, 0px)); }
+  #onboarding[data-step="level"] .ob-actions { grid-column: 1; align-self: start; position: sticky; top: var(--s2); bottom: auto; }
+  #onboarding[data-step="level"] .ob-actions .primary { height: auto; min-height: 48px; padding: var(--s2); white-space: normal; }
+  /* At large text sizes, two columns leave only a few letters per line. */
+  html.ts-large #onboarding:not([data-step="welcome"]) .ob-card { display: flex; gap: var(--s4); }
+  html.ts-large #onboarding:not([data-step="welcome"]) :is(.ob-head, .ob-actions) { position: static; }
+  html.ts-large #onboarding:not([data-step="welcome"]) .ob-actions { align-self: stretch; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -352,7 +413,7 @@ html.reduce-motion #onboarding[data-step="welcome"] .ob-rain i { opacity: .9; to
 #onboarding .kb-opt .kb-glyph b { font-size: 22px; font-weight: 750; color: inherit; }
 #onboarding .ob-goal { margin-top: var(--s4); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s2); color: var(--muted); font-size: var(--fs-sub); }
 #onboarding .ob-goal small { color: var(--faint); }
-#onboarding .ob-goal-chips { display: flex; gap: var(--s2); }
+#onboarding .ob-goal-chips { display: flex; flex-wrap: wrap; gap: var(--s2); }
 #onboarding .ob-goal-chips button { min-height: 40px; padding: 0 var(--s3); border: 0; border-radius: var(--r-pill); background: var(--surface-2); color: var(--text); font: inherit; cursor: pointer; box-shadow: inset 0 0 0 1px var(--line); }
 #onboarding .ob-goal-chips button[aria-checked="true"] { box-shadow: inset 0 0 0 1.5px var(--accent); background: rgba(var(--accent-rgb), 0.1); }
 #onboarding #obAlt { align-self: stretch; min-height: 48px; border-radius: var(--r-pill); }

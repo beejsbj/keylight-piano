@@ -1,6 +1,6 @@
 import { COLORS, NOTE_VIEWS, NOTE_LABELS } from './theme.js'
 import { copyText, openExternal, openExternalAsync, usbProbe } from './host-tools.js'
-import { IS_WIN, IS_ANDROID, IS_IOS, STUDIO, STUDIO_FONT, IS_IOS_BETA, SHOT_MODE, IS_NATIVE_HOST, TOUCH, THIS_COMPUTER, TAKES_FOLDER } from './platform.js'
+import { IS_WIN, IS_ANDROID, IS_IOS, STUDIO, STUDIO_FONT, IS_IOS_BETA, IOS_PAYWALL_ENABLED, SHOT_MODE, IS_NATIVE_HOST, TOUCH, THIS_COMPUTER, TAKES_FOLDER } from './platform.js'
 import { enterPlayer, leavePlayer } from './ios-orientation.js'
 import { mountIncomingFile, serializeSongImports } from './incoming-file.js'
 import { generatePianoCover } from './piano-cover-import.js'
@@ -8,14 +8,17 @@ import { createDesktopCoverBridge, decodeToMono16k } from './piano-cover-desktop
 import { coverKeyRange as coverRange, playerWindowStart } from './cover-keys.js'
 import { recordingTime, recordingMessages, startBrowserRecording } from './song-recorder.js'
 import { requestMIDIAccess as requestAndroidMIDIAccess, nativeRequest as androidRequest, onNativeEvent as androidEvents } from './android-midi.js'
-import { Player, fitWindow } from './player.js'
-import { drawScene, formatWaitNotes, noteColor, noteName, setKeyCount } from './views.js'
-import { loadSongFile } from './songloader.js'
+import { Player, fitWindow, timeUntil } from './player.js'
+import { drawScene, formatWaitNotes, noteColor, noteName, physicalKeys, setKeyCount } from './views.js'
+import { createSongRequests, loadSongFile, noteGroups } from './songloader.js'
 import { assignFingering } from './fingering.js'
+import { applyPartRoles, cleanPartRoles, partsSuffix, songParts, afterEditing, forEditing } from './song-parts.js'
+import { mountPartsDialog, partsSummary } from './parts-dialog.js'
 import { parseMusicXml } from './musicxml.js'
-import { SheetStrip, playedTimeline, timelineX } from './sheet.js'
+import { SheetStrip, playedTimeline, timelineX, dueSheetHeads } from './sheet.js'
 import { LedDaemon, bundledDaemon, daemonStart } from './daemon.js'
 import { mountDiagnostics } from './diagnostics.js'
+import { mountBugReport } from './bug-report.js'
 import { mountDeviceSupport, fakeMidiAccess, fakeUsb, mpeLike } from './device-support.js'
 import { MIDI_LIGHT_MODES, LIGHT_PROBES, normalizeMidiLightMode, createMidiLights, resolveLightPort, runLightProbeStep } from './midi-lights.js'
 import { mountGuided } from './guided.js'
@@ -25,10 +28,13 @@ import { mountInstrumentControls } from './instrument-controls.js'
 import { mountPerformanceControls } from './performance-controls.js'
 import { mountCameraCoach } from './camera-coach.js'
 import { mountAirwaveSource } from './airwave-source.js'
+import { airwaveMaxOff } from './coaching.js'
+import { airwavePort } from './airwave.js'
 import { mountEditor } from './editor.js'
+import { mergeEdited } from './editor-model.js'
 import { mountRoll } from './roll-editor.js'
 import { lyricsFingerprint, mountLyricsEditor } from './lyrics-editor.js'
-import { lyricsOfSong } from './lyrics-model.js'
+import { lyricsOfSong, syncedText } from './lyrics-model.js'
 import { createNav } from './nav.js'
 import { listProfiles, profileById, normalizeChoice, readGenericEndKeys, glyphSVG } from './keyboard-profiles.js'
 import { SETUP_STEPS, planFor, nextStep, pushStep, backStep, canGoBack, keysText, connectCopy, rowView, sortDevices, supportDetails, EXPERIENCES, GOAL_CHOICES, normalizeExperience, experienceDefaults, readyView } from './setup-flow.js'
@@ -36,10 +42,12 @@ import { guideTargets, startPositionKey, cTargets, HandGuide, autoOffUpdate, han
 import { mountHandGuideView } from './hand-guide-view.js'
 import { mountConnBanner } from './conn-banner.js'
 import { PARTYKEYS_URL, offerLine as partyKeysOffer, showInPicker as showPartyKeysInPicker } from './partykeys.js'
+import { mountKeyboardLink } from './keyboard-link-ui.js'
 import { haptic, hapticSequence, setHapticsEnabled } from './haptics.js'
 import { mountSheetDrag } from './sheet-drag.js'
 import { mountSettingsSearch, moveSettingsFooters } from './settings-search.js'
-import { mountBackupControls } from './backup.js'
+import { BackupError, mountBackupControls } from './backup.js'
+import { validStoredValue } from './storage-validation.js'
 import { mountReminders } from './reminders.js'
 import { SongScheduler } from './scheduler.js'
 import { HandTracker, listCameras, BONES, TIPS } from './handtrack.js'
@@ -60,7 +68,7 @@ import {
 } from './audio.js'
 import {
   importFile, saveImported as dbSaveSong, saveImportedBatch as dbSaveSongs, listImported as dbListSongs,
-  getImported as dbGetSong, deleteImported as dbDeleteSong, isAudioFile, isLyricsFile, parseLrc, isSafeCover, rearrangeCover, coverScoreFile, decodeFileAudio
+  getImported as dbGetSong, deleteImported as dbDeleteSong, isAudioFile, isLyricsFile, parseLrc, checkImportSize, isSafeCover, rearrangeCover, coverScoreFile, decodeFileAudio
 } from './importer.js'
 import {
   clearLights, noteBursts,
@@ -74,11 +82,13 @@ import {
   startTake, stopTake, isRecording, takeBusy, logMidi, onTakeChange, takeElapsed, takeFrameDrawn,
   pickMimeType, MIME_TYPES, TAKE_NAME, mp4Timeline, audioEdit, AAC_PRIMING, retrySave
 } from './recorder.js'
-import { MUTOPIA_SONGS, mutopiaCredit, applyTempoScale } from './songs-mutopia.js'
+import { MUTOPIA_SONGS, mutopiaCredit, applyTempoScale, addMidiScore } from './songs-mutopia.js'
 import { SONG_SECONDS } from './song-durations.js'
+import { SONG_RANGES } from './song-ranges.js'
+import { canMissSongs, fitsKeys, rangeOf } from './song-fit.js'
 import { ambientColors, coverArt, coverSignature, fingerprintOf } from './cover-art.js'
 import { COVER_PRINTS } from './cover-prints.js'
-import { cleanGoal, goalProgress, crossedGoal, levelsPresent, composersOf, cleanFilter, applyFilter, countLabel, erasPresent, moodsPresent, lengthsPresent, filterCount, storableFilter, searchWords, searchRank, topComposers } from './discover.js'
+import { cleanGoal, goalProgress, crossedGoal, levelsPresent, composersOf, cleanFilter, applyFilter, countLabel, erasPresent, moodsPresent, lengthsPresent, filterCount, panelFilterCount, storableFilter, searchWords, searchRank, matchesActivity, myLevels, levelLine, ORIGINALS } from './discover.js'
 import { mountInfoDialogs } from './info-dialogs.js'
 import { COURSE, emptyProgress, recordItemResult, recordExamResult, serializeProgress } from './course/index.js'
 import { mountCourse } from './course/course-ui.js'
@@ -91,7 +101,13 @@ import { mountPractice } from './practice/practice-ui.js'
 import { mountJam } from './jam/jam-ui.js'
 import { downloadFile } from './download.js'
 import { createMpeState } from './mpe-zones.js'
-import { mountPlayerHud, prefersReducedMotion, speedChipLabel } from './player-hud.js'
+import { mountPlayerHud, prefersReducedMotion, speedChipLabel, trapSheetTab } from './player-hud.js'
+import { mountLoopPanel } from './loop-panel.js'
+import { beatGrid, clampRate, rateText } from './practice-tools.js'
+import { coachRate, timingOf, timingText } from './timing-coach.js'
+import { barSpans, missedIn, spanAt, whereText } from './loop-bars.js'
+import { ENOUGH, resultBars, spanName } from './result-bars.js'
+import { createBarChart, showHands } from './result-bars-view.js'
 import { mountTour, maybeStartTour, startTour, closeTour, tourIsOpen } from './tour.js'
 import { mountHomeLight, handsFromNotes } from './home-light.js'
 import { enterScreen, installBackSwipe } from './ios-motion.js'
@@ -153,6 +169,13 @@ const LIBRARY = [
   { file: 'canon-in-d.xml', title: 'Canon in D', artist: 'Pachelbel', cover: 'covers/canon-in-d.png', level: 'Easy', genre: 'Classical', hands: 'right', era: 'Baroque', moods: ['Calm', 'Grand'] },
   { file: 'minuet-in-g.xml', title: 'Minuet in G', artist: 'Petzold', cover: 'covers/minuet-in-g.png', level: 'Easy', genre: 'Classical', hands: 'right', era: 'Baroque', moods: ['Playful', 'Bright'] },
   { file: 'fur-elise.xml', title: 'Für Elise', artist: 'Beethoven', cover: 'covers/fur-elise.png', level: 'Easy', genre: 'Classical', hands: 'right', era: 'Classical', moods: ['Tender', 'Melancholy'] },
+  // short modern pieces written for Keylight (tools/songs/originals.mjs, LICENSES/original-songs.md)
+  { file: 'original-paper-boat-morning.xml', title: 'Paper Boat Morning', artist: 'Keylight Originals', cover: 'covers/original-paper-boat-morning.png', level: 'Beginner', genre: 'Modern', hands: 'both', era: 'Modern', moods: ['Calm', 'Tender'] },
+  { file: 'original-last-bus-light-rain.xml', title: 'Last Bus, Light Rain', artist: 'Keylight Originals', cover: 'covers/original-last-bus-light-rain.png', level: 'Beginner', genre: 'Modern', hands: 'both', era: 'Modern', moods: ['Calm', 'Melancholy'] },
+  { file: 'original-lantern-waltz.xml', title: 'Lantern Waltz', artist: 'Keylight Originals', cover: 'covers/original-lantern-waltz.png', level: 'Easy', genre: 'Modern', hands: 'both', era: 'Modern', moods: ['Bright', 'Tender'] },
+  { file: 'original-arcade-at-dusk.xml', title: 'Arcade at Dusk', artist: 'Keylight Originals', cover: 'covers/original-arcade-at-dusk.png', level: 'Easy', genre: 'Modern', hands: 'both', era: 'Modern', moods: ['Bright', 'Playful'] },
+  { file: 'original-snow-on-the-platform.xml', title: 'Snow on the Platform', artist: 'Keylight Originals', cover: 'covers/original-snow-on-the-platform.png', level: 'Easy', genre: 'Modern', hands: 'both', era: 'Modern', moods: ['Melancholy', 'Tender'] },
+  { file: 'original-kettle-blues.xml', title: 'Kettle Blues', artist: 'Keylight Originals', cover: 'covers/original-kettle-blues.png', level: 'Easy', genre: 'Modern', hands: 'both', era: 'Modern', moods: ['Playful', 'Bright'] },
   // advanced piano pieces from the Mutopia Project (MIDI, with credits): see songs-mutopia.js
   ...MUTOPIA_SONGS
 ]
@@ -199,6 +222,11 @@ const store = {
     try {
       const v = localStorage.getItem(k)
       const result = v == null ? d : JSON.parse(v)
+      // These collections are read directly by Home, Songs and Practice. A parseable
+      // value can still break startup. As with corrupt JSON, keep the original for recovery.
+      if (v !== null && (k === 'lumi.recent' || k === 'lumi.days' || k.startsWith('lumi.fav.') ||
+        k.startsWith('lumi.guided.progress.') || k.startsWith('lumi.guided.weak.')) &&
+        !validStoredValue(k, result)) throw new TypeError('Invalid progress entry')
       if (settingReadFailures.delete(k) && !settingReadFailures.size) showSettingsStorageError('')
       return result
     } catch (error) {
@@ -209,20 +237,30 @@ const store = {
     }
   },
   set(k, v) {
-    if (settingReadFailures.has(k)) return
+    if (settingReadFailures.has(k)) return false
     try {
       localStorage.setItem(k, JSON.stringify(v))
+      return true
     } catch (error) {
       recordDiagnosticFailure('Storage', 'Save settings or progress', error)
       showSettingsStorageError(SETTINGS_WRITE_ERROR)
+      return false
     }
   },
   // a cleared key is removed, never stored as "null"
   remove(k) {
-    try { localStorage.removeItem(k) } catch (error) { recordDiagnosticFailure('Storage', 'Save settings or progress', error) }
+    if (settingReadFailures.has(k)) return false
+    try { localStorage.removeItem(k); return true } catch (error) {
+      recordDiagnosticFailure('Storage', 'Remove settings or progress', error)
+      showSettingsStorageError(SETTINGS_WRITE_ERROR)
+      return false
+    }
   }
 }
 const settings = Object.assign({}, DEFAULTS, store.get('lumi.settings', {}))
+// The iPhone, iPad and Android apps have no camera and no Airwave sensor. A backup made on a computer can carry those settings
+// (finger coaching, a chosen camera, a camera or sensor calibration): on a phone or tablet they stay off, and are not written back as on.
+if (IS_NATIVE_HOST) { settings.fingerCoaching = false; settings.fingerSource = 'camera'; settings.camId = ''; delete settings.camCalib; delete settings.airCalib }
 // Piano covers: the iPhone/iPad app makes them with Core ML, Mac and Windows with the Music2MIDI ONNX model in a worker
 // (renderer/piano-cover-desktop.js). Android keeps Basic Pitch. A cover that is already saved is re-arranged on every platform
 // but Android, wherever it was made.
@@ -235,9 +273,12 @@ const desktopCover = IS_NATIVE_HOST ? null : createDesktopCoverBridge({
 let desktopCoverReady = false            // the model files are installed (a build without them keeps Basic Pitch)
 const desktopCoverChecked = desktopCover ? desktopCover.available().then((ok) => { desktopCoverReady = ok; if (ok) document.getElementById('impSimplifyLabel')?.replaceChildren('Simplify solo recordings to melody and bass') }) : Promise.resolve()
 addEventListener('pagehide', () => desktopCover?.dispose())
-const canMakeCovers = () => IS_IOS || desktopCoverReady
+const canMakeCovers = () => (IS_IOS && globalThis.__keylightCoverModels !== false) || desktopCoverReady
 
-const showBetaNotice = mountBetaNotice({ beta: IS_IOS_BETA, store })
+let backupControls
+const showBetaNotice = mountBetaNotice({
+  beta: IS_IOS_BETA, paid: IOS_PAYWALL_ENABLED, store, restore: () => backupControls.restore.click()
+})
 const saveSettings = () => store.set('lumi.settings', settings)
 // Light style and expression used to be one setting ("Piano" meant no expression)
 if (settings.expression == null) settings.expression = settings.keyboardMode !== 'Piano'
@@ -277,12 +318,13 @@ let tvPreviewTimers = []  // the pending flash and end of a delay preview, so a 
 let screen = 'home'
 let player = null
 let song = null
+let loopPanel = null          // loop-panel.js: the Loop & speed panel and the loop's two ends on the scrubber
 let playerHud = null          // player-hud.js: auto-hide, More sheet, scrubbing, section ticks
 const PLAYER_ANNOUNCE_MS = 700
 let playerLive = null
 let lastPlayerAnnouncement = -Infinity
 let announcedWaitNotes = null
-let hudTickSong = null
+let hudBars = { song: null, spans: [], at: -2 }     // the bars on the position strip, and the one the song is in
 let daemon = null
 let daemonState = 'checking'
 // The opt-in supervised light service reports its state at load and via watchDaemonService.
@@ -349,13 +391,18 @@ const scheduler = new SongScheduler()
 let ledOverrideUntil = 0     // a light ceremony owns the keys until then
 let importedSongs = []       // records from the on-disk library (newest first)
 let importedLibraryLoaded = false
+const songRequests = createSongRequests(retryPlayerLoad, (kind, error) => {
+  recordDiagnosticFailure('Player', 'Start ' + kind, error)
+  status(`Couldn’t start this ${kind}. Try another one.`)
+})
 let libraryReadFailed = false
 let pendingLibraryRead = null
-const LIBRARY_READ_ERROR = 'Keylight could not read your saved songs. Nothing was deleted. Restart the app; if it keeps happening, make a backup from Settings.'
+const LIBRARY_READ_ERROR = 'Keylight could not read your saved songs. Nothing was deleted. In Songs, choose Reload saved songs to try again.'
 const LIBRARY_WRITE_ERROR = 'Keylight could not save the change to your songs. Restart the app and try again.'
 let backdropImg = null       // imported cover, drawn blurred behind the notes
 let backingEpoch = -1        // player epoch the recording was last synced to
 let recordingEpoch = -1      // same, for an imported song's own recording
+let recordingUntil = null   // an early Wait hit can move this stop without moving the clock
 let mediaToken = 0           // bumped per song, so late loads from the last song are ignored
 let showLyrics = true
 let ceremonyTimers = []
@@ -442,26 +489,36 @@ const guided = mountGuided({
     return ok
   }
 })
+let editorOpened = null       // the stored record the note editor was opened on, to tell what was edited (editor-model.js mergeEdited)
 async function songForEditing() {
   const current = song
   if (!current?.importedId) return current
   const stored = await getImported(current.importedId)
   if (!stored || song !== current) return null
+  editorOpened = stored
   const cover = current.coverArrangement && stored.coverRaw
   return {
-    ...stored, ...(cover && { notes: current.notes, coverArrangement: current.coverArrangement }),
+    ...forEditing(stored), ...(cover && { notes: current.notes, coverArrangement: current.coverArrangement }),
     importedId: current.importedId
   }
 }
+async function saveEditedSong(edited) {
+  const opened = editorOpened
+  const record = edited.id && opened?.id === edited.id
+    ? await updateStoredSong(edited.id, (stored) => ({ ...mergeEdited(afterEditing(edited, opened), opened, stored), edited: Date.now() }))
+    : await saveImported({ ...edited, edited: Date.now() })
+  await loadImportedLibrary()
+  await openImported(record.id)
+}
 const editor = mountEditor({
   getSong: songForEditing,
-  saveSong: async (edited) => { const record = await saveImported({ ...edited, edited: Date.now() }); await loadImportedLibrary(); await openImported(record.id) },
+  saveSong: saveEditedSong,
   notice: status
 })
 // Piano roll: the main note editor. "Song details" inside it saves, then opens the form editor above.
 const rollEditor = mountRoll({
   getSong: songForEditing,
-  saveSong: async (edited) => { const record = await saveImported({ ...edited, edited: Date.now() }); await loadImportedLibrary(); await openImported(record.id) },
+  saveSong: saveEditedSong,
   notice: status,
   audio: { noteOn: (p, v) => { initAudio(); noteOn(p, v, 0) }, noteOff: (p) => noteOff(p, 0) },
   pushOverlay: (close) => nav.pushOverlay(close),
@@ -482,8 +539,13 @@ const course = mountCourse({
   host: $('screen-course'), homeHost: $('courseHome'), goto: (name) => showScreen(name), notice: (m) => status(m),
   confirm: (title, text, ok) => askConfirm(title, text, ok, false), runItem: (item, ctx) => runCourseItem(item, ctx),
   pushOverlay: (close) => nav.pushOverlay(close), usesScreenKeys: () => usesScreenKeys(),
-  getExperience: () => settings.experience, premium, openPaywall,
-  onView: (el, from, to) => enterScreen(el, to === 'map' || from === 'theory' ? 'back' : 'forward')   // Course to a lesson, theory or exam slides in; back out of it slides back
+  getExperience: () => settings.experience, premium,
+  openPaywall: () => { songRequests.cancel(); return openPaywall() },
+  onView: (el, from, to) => {
+    // The map, lessons and theory pages share one screen.
+    songRequests.cancel()
+    enterScreen(el, to === 'map' || from === 'theory' ? 'back' : 'forward')
+  }
 })
 
 // First-lesson spotlight tour (tour.js): shown once over the first lesson, replayable from Help. It holds playback while it shows.
@@ -518,6 +580,14 @@ function initHeaderCollapse() {
   const host = document.getElementById('screen')
   if (!host) return
   let on = false
+  // A phone title floats above the scrolling page. Reserve its measured
+  // height, including wrapped lines, and keep that space when it collapses.
+  const titles = $('title').closest('.titles')
+  new ResizeObserver(([entry]) => {
+    if (!on && entry.contentRect.height && getComputedStyle(titles).position === 'absolute') {
+      host.style.setProperty('--page-title-height', Math.ceil(entry.contentRect.height) + 'px')
+    }
+  }).observe(titles)
   host.addEventListener('scroll', (e) => {
     const t = e.target
     if (!t || !t.classList || !t.classList.contains('screen') || t.classList.contains('hidden')) return
@@ -545,9 +615,7 @@ function boot() {
     $('aboutProjectRow')?.remove()
     if (IS_IOS) { document.documentElement.classList.add('ios'); applyIOSPage(); tvInitIOS() }
     $('impLookup').checked = false; $('impLookup').disabled = true; $('impLookup').closest('label').classList.add('hidden')   // this build makes no network calls
-    for (const id of ['airCard', 'setExperimental']) $(id).classList.add('hidden')   // the Airwave sensor is a desktop USB device
-    document.querySelector('#settingsJump [data-jump="setExperimental"]').classList.add('hidden')
-    $('fingerSource').closest('label').classList.add('hidden')
+    applyMobileExclusions()   // no camera, hand tracking, Airwave sensor or gesture input in the iPhone, iPad and Android apps, and About says what is left
     $('fingerSource').value = 'camera'
     // "your computer" reads wrong on a phone or tablet; the words keep their capitalisation at a sentence start
     for (const p of document.querySelectorAll('#deviceDialog p')) p.textContent = p.textContent.replace(/\b([Yy]our|[Tt]his) computer\b/g, '$1 device')
@@ -563,7 +631,17 @@ function boot() {
   }
   wireUI()
   if (typeof ResizeObserver === 'function') {
-    new ResizeObserver(() => { stageResizePending = true }).observe(canvas.parentElement)
+    // Sheet only hides the canvas. Its score can still change size when the
+    // safe area arrives, controls reflow or the hand hint wraps after rotation.
+    const stageObserver = new ResizeObserver(() => { stageResizePending = true })
+    stageObserver.observe(canvas.parentElement)
+    stageObserver.observe($('sheetStrip'))
+    stageObserver.observe($('sheetStrip').querySelector('.sheet-head'))
+    // Keep a notice with a recovery action below a wrapping hand or view hint.
+    new ResizeObserver(([entry]) => {
+      const height = entry.target.offsetHeight
+      if (height) document.body.style.setProperty('--hint-height', height + 'px')
+    }).observe($('playHint'))
     document.body.classList.add('stage-follows')
   }
   playerLive = document.createElement('div')
@@ -571,13 +649,17 @@ function boot() {
   playerLive.setAttribute('aria-live', 'polite')
   playerLive.setAttribute('aria-atomic', 'true')
   document.body.append(playerLive)
-  if (IS_IOS) applyIOSInstrumentNames()
+  if (IS_IOS || IS_ANDROID) applyMobileInstrumentNames()
   playerHud = mountPlayerHud({ seekFraction: (x) => {
     if (!player || !song) return
     const r = $('progress').getBoundingClientRect(), from = player.sectionStart || 0
     const frac = Math.max(0, Math.min(1, (x - r.left) / Math.max(1, r.width)))
     player.seek(Math.max(from, Math.min(player.end, from + frac * (player.end - from)))); syncBacking()
   }, onFit: () => { if (viewMenuOpen()) placeViewMenu() } })   // the bar re-fit can move or hide #btnView under an open menu
+  loopPanel = mountLoopPanel({
+    $, player: () => player, song: () => song, hasRecording: () => !!song?.audio, why: loopPanelBlock,
+    setRate: setFineSpeed, commit: commitLoop, say: status, go: playLoop, missed: missedBars
+  })
   if (q.has('notation')) settings.sheet = q.get('notation') === '1'   // notation=1: for screenshots
   if ([...KB_SIZES, 48].includes(Number(q.get('keys')))) settings.kbKeysFor[kbLabel()] = Number(q.get('keys'))   // keys=49 or 48: the longer keyboards, for screenshots
   restoreKeysAt()
@@ -615,7 +697,7 @@ function boot() {
   if (IS_NATIVE_HOST) document.addEventListener('visibilitychange', () => {
     if (!document.hidden) { tvLink.resnapshot(true); return }
     pauseRecording(); stopBacking(); stopMidiLightTests()
-    player?.pause(); stopAll(); setSustain(false); performanceControls?.panic(); clearNoteLights(); held.clear(); tvKeys(); syncHudButtons()
+    player?.pause(); releaseInputs(); clearNoteLights(); syncHudButtons()
   })
   renderLibrary()
   renderRecent()
@@ -624,8 +706,8 @@ function boot() {
   requestAnimationFrame(frame)
   setInterval(pumpAudio, 25)
   if (q.get('demo')) {
-    openLibrary(q.get('demo') + '.xml').then(() => {
-      if (!player) return
+    openLibrary(q.get('demo') + '.xml').then((opened) => {
+      if (!opened || !player) return
       const pos = Number(q.get('pos') || 0)
       if (pos) player.seek(pos)
       if (q.get('mode')) setMode(q.get('mode'))
@@ -655,7 +737,7 @@ function boot() {
     }, Math.max(400, Number(q.get('autoplay')) || 0))
   }
   if (q.get('style')) setLightStyle(q.get('style'), false)
-  if (q.get('chip')) searchChip = q.get('chip')
+  if (q.get('chip')) openSongsOn(q.get('chip'))
   if (q.get('screen')) showScreen(q.get('screen'))
   { const g = NOTE_GAMES.find((x) => x.id === q.get('quiz')); if (g) startQuiz(g) }   // quiz=<id>: a note game, for screenshots
   if (q.has('quizdemo')) setInterval(() => { if (quiz && !quiz.over) quizPress(quiz.q.pitch) }, 1000)   // quizdemo=1: it answers itself, for clips
@@ -681,8 +763,8 @@ function boot() {
     synthTestRecording('Traditional - Amazing Grace.wav', tune).then((f) => handleImportFile(f)).then(() => {
       if (q.get('importdemo') === 'play' && importedRecord) {
         closeImportSheet()
-        openImported(importedRecord.id).then(() => {
-          if (!player) return
+        openImported(importedRecord.id).then((opened) => {
+          if (!opened || !player) return
           player.seek(Number(q.get('pos') || 4))
           if (q.get('mode')) setMode(q.get('mode'))
           autoplayDemo(q)
@@ -864,6 +946,7 @@ const keysRange = () => noteName(kbBase()) + '–' + noteName(kbBase() + kbKeys(
 const setText = (el, text) => { if (el && el.textContent !== text) el.textContent = text }
 const SETUP_CHECK = '<svg><use href="#i-check"/></svg>'
 let connBanner = null   // conn-banner.js: lost / reconnecting / reconnected, app-wide (mounted in wireFirstRunUI)
+let keyboardLinkUI = null
 
 // What the keyboard is: keyboardInfo() (the topology reader) when it is there, else what the MIDI ports say
 function setupKeyboardInfo() {
@@ -875,6 +958,7 @@ function setupKeyboardInfo() {
 
 // step: a name from SETUP_STEPS, or (older links, ?setup=N) a number counted from 1
 function openSetup(step = 'welcome', { connectOnly = false } = {}) {
+  songRequests.cancel()
   const ob = $('onboarding')
   if (!ob) return
   const now = performance.now()
@@ -939,6 +1023,8 @@ const openConnect = () => openSetup('connect', { connectOnly: true })
 function closeSetup({ resume = true } = {}) {
   introDone()
   setup.open = false
+  keyboardLinkUI?.leaveSetup()
+  clearTimeout(setup.pickTimer)
   clearInterval(setup.timer)
   cancelAnimationFrame(setup.raf)
   bleScanning(false)
@@ -995,6 +1081,7 @@ function syncLevelSettings() {
 
 // step: a name (or an index into SETUP_STEPS, for the self-tests). back: going back pops the history instead of adding to it.
 function goSetupStep(step, { back = false } = {}) {
+  clearTimeout(setup.pickTimer)
   if (typeof step === 'number') step = SETUP_STEPS[step]
   if (!SETUP_STEPS.includes(step)) step = 'pick'
   setup.step = SETUP_STEPS.indexOf(step)
@@ -1008,6 +1095,7 @@ function goSetupStep(step, { back = false } = {}) {
   void card.offsetWidth
   card.classList.add('enter')
   card.classList.toggle('back', back)
+  $('onboarding').scrollTop = 0
   $('onboarding').querySelector('.ob-side').scrollTop = 0
   $('obStepTitle').focus({ preventScroll: true })
 }
@@ -1251,7 +1339,6 @@ function keyboardNotListed(e) {
   const query = new URLSearchParams(location.search)
   const details = supportDetails({ name: info.name || (midiInput && midiInput.name) || '', keys: info.keys || 0, platform: IS_IOS ? (Math.min(window.screen.width, window.screen.height) >= 700 ? 'iPad' : 'iPhone') : IS_ANDROID ? 'Android' : IS_WIN ? 'Windows' : 'Mac', version: query.get('appVersion') || '' })
   copyText(details).then(() => status('Your keyboard details are copied. Paste them into the email.')).catch(() => {})
-  console.log('SETUP not listed: ' + details.replace(/\n/g, ' | '))
 }
 
 // ---------- the screen ----------
@@ -1260,7 +1347,7 @@ function setupDeviceRows() {
   const now = performance.now()
   const rows = []
   const live = (p) => p && p.state !== 'disconnected'
-  const ports = midi ? [...midi.inputs.values()].filter((p) => live(p) && !/airwave/i.test(portLabel(p)) && p.id !== performanceControls?.gestureInputId()) : []
+  const ports = keyboardPorts()
   const inUse = [midiInput, midiInput2].filter(live)
   // A connected Bluetooth keyboard also shows up as a MIDI port, under its raw name ("LUMI Keys BLOCK" for "LUMI Keys 1"):
   // pair each one with such a port, in order, so it is listed once and Identify reaches its slot
@@ -1313,6 +1400,7 @@ function renderDeviceRows(rows, info) {
 // 'keylight:midi' call it while the setup is closed).
 function renderSetup() {
   if (!setup.open) return
+  keyboardLinkUI?.render()
   const step = SETUP_STEPS[setup.step]
   const ob = $('onboarding')
   if (ob.dataset.step !== step) ob.dataset.step = step
@@ -1371,8 +1459,11 @@ function renderSetup() {
     $('obRangeBox').classList.toggle('hidden', !(info.connected && choice === 'midi' && !twoApart))
     setText($('obRange'), setup.ranging ? 'Cancel' : setup.rangeDone ? 'Set key range again' : 'Set key range')
     setText($('obRangeText'), setup.ranging ? '' : 'Keys play ' + keysRange())
-    // having trouble: Apple's list only on iPhone/iPad; the light-service steps only on a Mac without the bundled service
-    $('obApplePair').classList.toggle('hidden', !IS_IOS)
+    // On iOS, MIDI pairing and the sound output are independent.
+    $('obScanAgain').classList.toggle('hidden', !IS_IOS || !ble.api || bt !== 'on')
+    $('obBluetoothSettings').classList.toggle('hidden', !IS_IOS || bt !== 'unauthorized')
+    $('obTipAudio').classList.toggle('hidden', !IS_IOS)
+    $('obTrySound').classList.toggle('hidden', !IS_IOS || info.connected)
     $('obTipBt').classList.toggle('hidden', !IS_IOS && choice !== 'roli')
     $('obTipTwo').classList.toggle('hidden', choice === 'midi' || choice === 'partykeys' || partyBound())
     $('obInstall')?.classList.toggle('hidden', !(choice !== 'midi' && choice !== 'partykeys' && !partyBound() && lights !== 'checking' && (BUNDLED_DAEMON ? svcState === 'failed' : lights === 'off')))
@@ -1390,7 +1481,7 @@ function renderSetup() {
     // on-screen keys end here: the buttons are the last screen's, once there is an answer
     const last = !nextStep(setupPlan(), 'level')
     const ready = readyView(setup.level)
-    v = { title: 'How much piano have you played?', copy: 'This sets your starting point. You can change it any time in Settings.',
+    v = { title: 'How much piano have you played?', copy: 'You can change your level in Settings.',
       next: setup.level ? (last ? ready.next : 'Continue') : null, alt: last && setup.level ? ready.alt : null, skip: 'Skip' }
   } else {
     renderSetupSummary(info, lights)
@@ -1451,11 +1542,20 @@ function renderPick() {
 function renderLevel() {
   const list = $('obLevel')
   if (!list) return
-  const marks = { new: '1', some: '2', experienced: '3' }
-  const html = EXPERIENCES.map((e) => `<button type="button" role="radio" class="kb-opt" data-level="${e.id}" aria-checked="${e.id === setup.level}"><span class="kb-glyph"><b>${marks[e.id]}</b></span><span class="kb-text"><b>${escapeHtml(e.name)}</b><small>${escapeHtml(e.sub)}</small></span><svg class="kb-go" aria-hidden="true"><use href="#i-chevron"/></svg></button>`).join('')
-  if (list.dataset.html !== html) { list.dataset.html = html; list.innerHTML = html }
-  const goal = setup.goal || 0
-  for (const b of document.querySelectorAll('#obGoal [data-goal]')) b.setAttribute('aria-checked', String(Number(b.dataset.goal) === goal))
+  // Keep the focused radio mounted while the selection and next step change.
+  if (!list.childElementCount) {
+    list.innerHTML = EXPERIENCES.map((e, i) => `<button type="button" role="radio" class="kb-opt" data-level="${e.id}"><span class="kb-glyph"><b>${i + 1}</b></span><span class="kb-text"><b>${escapeHtml(e.name)}</b><small>${escapeHtml(e.sub)}</small></span><svg class="kb-go" aria-hidden="true"><use href="#i-chevron"/></svg></button>`).join('')
+  }
+  for (const [group, field] of [[list, 'level'], [$('obGoal'), 'goal']]) {
+    const buttons = [...group.querySelectorAll('[role="radio"]')]
+    const selected = buttons.find(b => b.dataset[field] === String(setup[field]))
+    for (const b of buttons) {
+      const checked = String(b === selected)
+      if (b.getAttribute('aria-checked') !== checked) b.setAttribute('aria-checked', checked)
+      const stop = b === (selected || buttons[0]) ? 0 : -1
+      if (b.tabIndex !== stop) b.tabIndex = stop
+    }
+  }
 }
 function chooseKeyboard(id) {
   const p = profileById(id)
@@ -1475,6 +1575,7 @@ function chooseKeyboard(id) {
 }
 // Settings > Your keyboard shows what is connected (model and keys), or the choice made
 function syncKeyboardChoice() {
+  if (typeof keyboardLinkUI !== 'undefined') keyboardLinkUI?.render()
   const p = profileById(settings.kbChoice)
   const info = typeof keyboardInfo === 'function' ? keyboardInfo() : null
   const live = info && info.connected ? [info.name, keysText(info)].filter(Boolean).join(', ') : ''
@@ -1490,10 +1591,10 @@ function renderSetupSummary(info, lights) {
   const choice = normalizeChoice(settings.kbChoice)
   const on = info.connected
   const rows = [
-    [on, on ? info.name || 'Keyboard' : choice === 'screen' ? 'On-screen keys' : 'No keyboard yet'],
+    [on || choice === 'screen', on ? info.name || 'Keyboard' : choice === 'screen' ? 'On-screen keys' : 'No keyboard yet'],
     on && keysText(info) ? [true, keysText(info)] : null,
     profileById(choice)?.lights || (on && (lights === 'on' || lights === 'midi' || lights === 'party')) ? [on && (lights === 'on' || lights === 'midi' || lights === 'party'), on && (lights === 'on' || lights === 'midi' || lights === 'party') ? 'Lights on' : 'Lights when connected'] : null,
-    [setup.heard != null, setup.heard != null ? 'Sound checked' : 'Sound on']
+    [settings.volume > 0, settings.volume > 0 ? 'Sound on' : 'Sound muted']
   ].filter(Boolean)
   const html = rows.map(([ok, text]) => `<li data-state="${ok ? 'ok' : 'skip'}"><span class="ob-mark">${SETUP_CHECK}</span><span>${escapeHtml(text)}</span></li>`).join('')
   const list = $('obSummary')
@@ -1521,7 +1622,8 @@ function wireFirstRunUI() {
     if (!b) return
     chooseKeyboard(b.dataset.kb)
     // a tap is the answer: move on once the card has shown it is picked
-    setTimeout(() => { if (setup.open && SETUP_STEPS[setup.step] === 'pick') setupNext() }, 200)
+    clearTimeout(setup.pickTimer)
+    setup.pickTimer = setTimeout(() => { if (setup.open && SETUP_STEPS[setup.step] === 'pick') setupNext() }, 200)
   })
   syncKeyboardChoice()
   $('obLevel').addEventListener('click', (e) => {
@@ -1554,7 +1656,19 @@ function wireFirstRunUI() {
   $('obLightsAgain').onclick = () => sweepSetupLights()
   $('obSwapLights').onclick = () => { swapLights(); sweepSetupLights() }
   $('obRange').onclick = () => { Object.assign(setup, { ranging: !setup.ranging, lowKey: null, wrongKey: null, rangeDone: false }); renderSetup() }
-  $('obApplePair').onclick = () => iosPairBluetooth()
+  $('obScanAgain').onclick = () => {
+    if (!IS_IOS || !setup.open || SETUP_STEPS[setup.step] !== 'connect') return
+    bleScanning(false)
+    bleScanning(true)
+    $('obTrouble').open = false
+    $('obSearch').scrollIntoView?.({ block: 'nearest' })
+    status('Scanning for Bluetooth keyboards…')
+  }
+  $('obBluetoothSettings').onclick = () => {
+    if (IS_IOS) void androidRequest('recordOpenSettings').catch(() => status('Allow Bluetooth in Settings, then return to Keylight.'))
+  }
+  $('obTrySound').onclick = $('obTestNote').onclick
+  $('iosSoundTest').onclick = $('obTestNote').onclick
   $('obNotListed').onclick = keyboardNotListed
   $('obDevices').addEventListener('click', (e) => {
     const b = e.target.closest('button')
@@ -1593,13 +1707,27 @@ function wireFirstRunUI() {
 // In the setup, Return takes the step's main button (focus sits on the step title, where Return does nothing),
 // and Escape goes back (or closes a run from Settings).
 function onSetupKeydown(e) {
-  if (!setup.open || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return
+  if (!setup.open || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || document.querySelector('dialog[open]')) return
+  if (e.key === 'Tab') return trapSheetTab($('onboarding'), e)
+  const t = e.target
+  const group = t.closest?.('#obLevel, #obGoal, #obPick')
+  if (group && t.matches('[role="radio"]') && ['ArrowDown', 'ArrowUp', 'ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(e.key)) {
+    e.preventDefault()
+    const buttons = [...group.querySelectorAll('[role="radio"]')]
+    const delta = e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : -1
+    const next = e.key === 'Home' ? buttons[0] : e.key === 'End' ? buttons.at(-1)
+      : buttons[(buttons.indexOf(t) + delta + buttons.length) % buttons.length]
+    next.focus()
+    // The keyboard picker advances on activation. Let people explore it first.
+    if (group.id !== 'obPick' && next.getAttribute('aria-checked') !== 'true') next.click()
+    return
+  }
+  if (e.repeat) return
   if (e.key === 'Escape') {
     if (canGoBack(setup.history)) { e.preventDefault(); setupBack() }
     else if (setup.connectOnly || store.get('lumi.onboarded', false)) { e.preventDefault(); closeSetup() }
     return
   }
-  const t = e.target
   if (e.key !== 'Enter' || (t && t.closest && t.closest('button, input, select, textarea, a'))) return
   const next = $('obNext')
   if (!next.disabled && !next.classList.contains('hidden')) { e.preventDefault(); setupNext() }
@@ -1615,10 +1743,11 @@ document.addEventListener('visibilitychange', () => {
 })
 
 function onOctaveKey(e) {
-  if (screen !== 'play' || setup.open || document.querySelector('dialog[open]') || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return
+  if (screen !== 'play' || setup.open || document.querySelector('dialog[open]') || e.repeat || e.metaKey || e.ctrlKey || e.altKey ||
+    e.isComposing || e.defaultPrevented || playerHud?.menuOpen()) return
   const t = e.target
   if (t && (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return
-  if (!$('results').classList.contains('hidden') || viewMenuOpen()) return
+  if (!$('results').classList.contains('hidden') || viewMenuOpen() || loopPanel?.modal()) return
   const k = (e.key || '').toLowerCase()
   if (k !== 'z' && k !== 'x') return
   e.preventDefault()
@@ -1642,6 +1771,7 @@ function syncLargeText() {
   const hostScale = Number(root.style.getPropertyValue('--ts-host')) || 1
   const large = userScale * hostScale >= 1.3
   if (root.classList.contains('ts-large') !== large) root.classList.toggle('ts-large', large)
+  queueResultsFit()
 }
 
 function applyTextScale() {
@@ -1664,6 +1794,18 @@ function wireFeelSettings() {
   rm.value = settings.reduceMotion === 'on' ? 'on' : 'system'
   rm.onchange = () => { settings.reduceMotion = rm.value; saveSettings(); applyMotion() }
   applyMotion()
+  if (!IS_NATIVE_HOST && !IS_WIN) {
+    keyboardLinkUI = mountKeyboardLink({
+      api: globalThis.keylightNative?.keyboardLink, document,
+      selected: () => normalizeChoice(settings.kbChoice) === 'partykeys',
+      inSetup: () => setup.open && SETUP_STEPS[setup.step] === 'connect',
+      canListen: () => !!midi && !midiAccessFailed,
+      getPorts: () => ({
+        online: !!midi && [...midi.inputs.values(), ...midi.outputs.values()].some(p => p.state !== 'disconnected' && isPartyPort(p)),
+        playing: !!midiInput && midiInput.state !== 'disconnected' && isPartyPort(midiInput)
+      })
+    })
+  }
   mountSettingsSearch(document)
   // a tap for choosing: tabs, chips, segments, switches and pickers. Never for falling notes or MIDI keys.
   document.addEventListener('click', (e) => {
@@ -1687,7 +1829,7 @@ function wireUI() {
   $('homeExperienceDismiss').onclick = () => { dismissExperienceCard(); $('continuePlay').focus() }
   wireKeysUI()
   performanceControls = mountPerformanceControls(status)
-  mountBackupControls($('backupControls'), { listSongs: listImported, saveSongs: saveImportedBatch, storage: localStorage, notice: status, onRestored: () => location.reload() })
+  backupControls = mountBackupControls($('backupControls'), { listSongs: listImported, saveSongs: saveImportedBatch, storage: localStorage, notice: status, onRestored: () => location.reload() })
   mountReminders({ settings, save: saveSettings, notice: status })   // daily practice reminder, iPhone/iPad only
   // a paid library piece opened from a placement exam plays for free, but it cannot be copied into
   // the library as an imported song: the editor is where that copy is saved, so it opens the paywall
@@ -1696,29 +1838,72 @@ function wireUI() {
     cancelSongGuide()
     guided.close(); player?.pause(); endTake('editing notes'); rollEditor.open()
   }
-  // the same editor from the More sheet, for narrow windows where the top-bar Edit notes button is hidden
-  $('btnEditNotes').onclick = () => {
-    if ($('editSong').disabled) return
+  // the same editor opens over the player: More, where the button is, closes first
+  $('editSong').addEventListener('click', () => playerHud.closeMore(), true)
+  $('btnParts').onclick = async () => {
+    if (!canChooseParts()) return
+    const current = song
     playerHud.closeMore()
-    $('editSong').click()
+    player?.pause()
+    const rec = await getImported(current.importedId).catch(() => null)
+    if (rec && song === current) { endTake('choosing parts'); partsDialog.open(rec, 'player') }
   }
+  $('impParts').onclick = () => { if (importedRecord) partsDialog.open(importedRecord) }
   $('btnEditLyrics').onclick = () => {
     if (!canEditLyrics()) return
     playerHud.closeMore()
     void lyricsEditor.open(song)
   }
-  new MutationObserver(() => { $('btnEditNotes').disabled = $('editSong').disabled }).observe($('editSong'), { attributes: true, attributeFilter: ['disabled'] })
   const onScreenKeys = () => keyboardGeometry && keyboardGeometry.keys[0]?.pitch === player?.windowStart ? keyboardGeometry.keys : null
-  airSource = mountAirwaveSource({ settings, save: saveSettings, getKeys: onScreenKeys, notice: status,
-    platform: IS_ANDROID ? 'Android' : IS_IOS ? 'iOS' : IS_WIN ? 'Windows' : 'Mac',
-    version: new URLSearchParams(location.search).get('appVersion') || 'development checkout',
-    airwaveMidi: () => !!midi && [...midi.inputs.values()].some((port) => /airwave/i.test(portLabel(port))) })
-  cameraCoach = mountCameraCoach({ settings, save: saveSettings, getTracker: () => (airSource.selected() ? airSource.tracker : tracker),
-    getKeys: onScreenKeys, getKeyCount: kbKeys, sourceName: () => (airSource.selected() ? 'Airwave sensor' : 'camera') })
+  let airKeys = null
+  const airwaveKeys = () => {
+    if (!midiInput || midiInput.state === 'disconnected') return null
+    const base = kbBase(), n = kbKeys()
+    if (airKeys?.[0]?.pitch !== base || airKeys.length !== n) airKeys = physicalKeys(base, n)
+    return airKeys
+  }
   const appQuery = new URLSearchParams(location.search)
   const version = appQuery.get('appVersion') || 'development checkout'
   const build = appQuery.get('appBuild')
   const displayVersion = build ? `${version} (${build})` : version
+  airSource = mountAirwaveSource({ settings, save: saveSettings, getKeys: airwaveKeys, notice: status,
+    keyboardId: () => midiInput ? JSON.stringify([midiInput.id, midiInput2?.id, midiRowInput?.id]) : null,
+    inSettings: () => screen === 'settings', noteName,
+    platform: IS_ANDROID ? 'Android' : IS_IOS ? 'iOS' : IS_WIN ? 'Windows' : 'Mac',
+    version: displayVersion,
+    airwaveMidi: () => performanceControls?.airwaveState() })
+  cameraCoach = mountCameraCoach({ settings, save: saveSettings, getTracker: () => (airSource.selected() ? airSource.tracker : tracker),
+    getKeys: () => airSource.selected() ? airwaveKeys() : onScreenKeys(), getKeyCount: kbKeys, sourceName: () => (airSource.selected() ? 'Airwave sensor' : 'camera') })
+  const bugDialog = $('bugDialog')
+  const composer = mountBugReport(bugDialog, {
+    platform: IS_ANDROID ? 'Android' : IS_IOS ? 'iOS' : IS_WIN ? 'Windows' : 'Mac',
+    version: displayVersion,
+    getDetails: () => ({
+      inputs: midi?.inputs?.size ?? 0, outputs: midi?.outputs?.size ?? 0,
+      keyboards: [midiInput, midiInput2].filter(Boolean).length, sampleRate: latencyInfo()?.sampleRate
+    }),
+    copy: copyText, open: openExternalAsync,
+    save: IS_IOS ? async (blob, name) => (await import('./ios-export.js')).exportBlob(blob, name) : downloadFile,
+    share: IS_IOS
+  })
+  $('openBugReport').onclick = () => {
+    composer.reset()
+    if (!bugDialog.open) bugDialog.showModal()
+    bugDialog.scrollTop = 0
+  }
+  bugDialog.addEventListener('keydown', (event) => event.stopPropagation())
+  bugDialog.addEventListener('close', () => $('openBugReport').focus({ preventScroll: true }))
+  if (!IS_NATIVE_HOST) $('communityLabel').textContent = 'Discord community'
+  $('openCommunity').onclick = async () => {
+    const url = 'https://keylightpiano.app/community'
+    $('helpStatus').textContent = await openExternalAsync(url) ? '' : 'Open ' + url + ' in your browser.'
+  }
+  $('contactSupport').onclick = async () => {
+    const mail = 'mailto:support@keylightpiano.app?subject=Keylight%20support&body=Hello%20Keylight%2C%0A%0A'
+    $('helpStatus').textContent = await openExternalAsync(mail)
+      ? 'If your email app didn’t open, write to support@keylightpiano.app.'
+      : 'No email app opened. Write to support@keylightpiano.app.'
+  }
   mountDiagnostics(() => ({
     version: displayVersion,
     platform: IS_ANDROID ? 'Android' : IS_IOS ? 'iOS' : IS_WIN ? 'Windows' : 'Mac',
@@ -1769,6 +1954,10 @@ function wireUI() {
     buildSongsHeader()
     $('openImport').setAttribute('aria-label', 'Add a song')
     mountSheetDrag({ closeImport: closeImportSheet, closeFilters: () => closeFilterSheet(true), closeMore: () => $('hudMoreClose').click() })
+  } else if (IS_ANDROID) {
+    // Keep Add after Filter in tab order as the two rows fold into one.
+    $('openFilters').after($('openImport'))
+    $('search').placeholder = 'Search'
   }
   for (const b of document.querySelectorAll('#nav button')) b.onclick = () => showScreen(b.dataset.screen, { tab: true })
   $('back').onclick = () => {
@@ -1781,10 +1970,13 @@ function wireUI() {
   $('openSettings').onclick = () => showScreen('settings')
   for (const b of document.querySelectorAll('#speedTrack button')) b.onclick = () => setSpeed(b.dataset.speed)
   $('btnWatch').onclick = toggleWatch
-  for (const c of document.querySelectorAll('#searchChips [data-chip], #libMenu [data-chip]')) c.onclick = () => { searchChip = IS_IOS && searchChip === c.dataset.chip && (searchChip === 'fav' || searchChip === 'imported') ? 'songs' : c.dataset.chip; renderLibrary() }
+  for (const c of document.querySelectorAll('#searchChips [data-chip]')) c.onclick = () => { songRequests.cancel(); searchChip = c.dataset.chip; renderLibrary() }
+  for (const c of document.querySelectorAll('#songToggles [data-toggle]')) c.onclick = () => toggleSongs(c.dataset.toggle)
   $('sortBtn').onclick = () => {
+    songRequests.cancel()
     const modes = Object.keys(SORT_LABELS)
     sortMode = modes[(modes.indexOf(sortMode) + 1) % modes.length]
+    store.set(SORT_KEY, sortMode)
     renderLibrary()
   }
   $('accompanyToggle').checked = settings.accompany !== false
@@ -1801,7 +1993,16 @@ function wireUI() {
   $('hudMore').addEventListener('click', syncRetryButton)
   $('selCountIn').onchange = (e) => { settings.countIn = Number(e.target.value); saveSettings(); if (player) player.setCountIn(settings.countIn) }
   for (const t of document.querySelectorAll('[data-go]')) t.onclick = () => tileAction(t.dataset.go)
-  $('search').oninput = (e) => { searchTerm = e.target.value.trim().toLowerCase(); renderLibrary() }
+  $('search').oninput = (e) => { songRequests.cancel(); searchTerm = e.target.value.trim().toLowerCase(); renderLibrary() }
+  $('retryLibrary').onclick = async () => {
+    const btn = $('retryLibrary')
+    if (btn.getAttribute('aria-busy') === 'true') return
+    songRequests.cancel()
+    btn.setAttribute('aria-busy', 'true')
+    try { await loadImportedLibrary() }
+    finally { btn.removeAttribute('aria-busy') }
+    if (!libraryReadFailed && screen === 'search' && (document.activeElement === btn || document.activeElement === document.body)) focusSearchChip()
+  }
   // playground scale picker
   $('fpRoot').innerHTML = NOTE_PCS.map((n, i) => `<option value="${i}">${n}</option>`).join('')
   $('fpScale').innerHTML = SCALES.map(([n], i) => `<option value="${i}">${n}</option>`).join('')
@@ -1845,14 +2046,23 @@ function wireUI() {
     version: displayVersion,
     songCount: LIBRARY.length, mutopiaCount: MUTOPIA_SONGS.length,
     canOpen: () => $('results').classList.contains('hidden') && !setup.open && !viewMenuOpen(),
-    licencesBundled: IS_IOS
+    openPrivacy: IS_NATIVE_HOST ? () => openExternalAsync('https://keylightpiano.app/privacy') : null,
+    licencesBundled: IS_NATIVE_HOST   // the notices ship inside the iPhone, iPad and Android apps, one level above the page
   })
   for (const host of [$('searchEmpty'), $('bestList'), $('recentList')]) host.addEventListener('click', (e) => {
     const b = e.target.closest('[data-empty]')
     if (!b) return
     if (b.dataset.empty === 'add') openImportSheet()
-    else if (b.dataset.empty === 'clear') clearFilters()
-    else if (b.dataset.empty === 'recent') { searchChip = 'songs'; showScreen('search') }
+    else if (b.dataset.empty === 'clear') {
+      if (b.dataset.reset === 'search') clearSearch()
+      else { clearFilters(); focusSearchChip() }
+    } else if (b.dataset.empty === 'matches') {
+      songRequests.cancel()
+      searchChip = b.dataset.match
+      renderLibrary()
+      focusSearchChip()
+    }
+    else if (b.dataset.empty === 'recent') { openSongsOn('songs'); showScreen('search') }
     else { searchTerm = ''; $('search').value = ''; searchChip = 'lessons'; showScreen('search') }
   })
   for (const b of document.querySelectorAll('#settingsJump [data-jump]')) b.onclick = () => jumpSettings(b.dataset.jump)
@@ -1864,7 +2074,7 @@ function wireUI() {
     $('dropZone').hidden = true
     $('impChooseIOS').hidden = false
     $('impChooseIOS').onclick = () => void androidRequest('incomingChoose').catch((error) => status(error.message))
-    $('impSimplifyLabel').textContent = 'Simplify solo recordings to melody and bass'
+    if (canMakeCovers()) $('impSimplifyLabel').textContent = 'Simplify solo recordings to melody and bass'
   }
   wireSongRecorder()
   mountIncomingFile({ handle: async (file, options) => {
@@ -2055,6 +2265,8 @@ function wireUI() {
   $('nextStyle').onchange = (e) => { settings.nextStyle = e.target.value; saveSettings(); nextPreviewAt = performance.now() }
   $('volume').oninput = (e) => { settings.volume = Number(e.target.value); saveSettings(); setVolume(settings.volume / 100) }
   // Audio output: which device the sound goes to, and how long it takes to get there
+  $('outputPicker').classList.toggle('hidden', IS_IOS)
+  $('iosSoundRoute').classList.toggle('hidden', !IS_IOS)
   const outSel = $('audioOutput')
   const fillOutputs = async () => {
     const list = await listOutputs()
@@ -2121,7 +2333,8 @@ function wireUI() {
     setMode(target, { guide: false })
     restartSong(true)
   }
-  $('resClose').onclick = hideResults
+  $('resTimingGo').onclick = practiceWeakSpan
+  $('resClose').onclick = $('rbClose').onclick = hideResults
   // progress seek / loop markers
   const seekTo = (pos) => {
     if (!player || !song) return
@@ -2144,28 +2357,49 @@ function wireUI() {
     seekTo(player.currentPosition() + (e.key === 'ArrowRight' ? 5 : -5))
   })
   document.addEventListener('keydown', (e) => {
+    if (e.defaultPrevented || e.isComposing || e.metaKey || e.ctrlKey || e.altKey || e.target?.isContentEditable) return
     if (e.target && ['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName)) return
     if (document.querySelector('dialog[open]')) return
     if (setup.open) return   // the setup screen covers the app: Space, Escape and 1-3 are not for the player behind it (onSetupKeydown has its own)
     // The results are a dialog: its keys never reach the player behind it (a focused
     // Play button used to restart the finished song on Space)
     if (!$('results').classList.contains('hidden')) {
-      if (e.metaKey || e.ctrlKey || e.altKey || e.key === 'Tab') return
-      e.preventDefault()
-      if (e.key === 'Escape') hideResults()
-      else if ((e.key === 'Enter' || e.key === ' ') && !e.repeat) {
-        const f = document.activeElement
-        const btn = f && f.tagName === 'BUTTON' && $('results').contains(f) ? f : resultsPrimary
-        if (btn) btn.click()
+      if (e.key === 'Tab') {
+        resultsRun?.skip()  // a keyboard user must be able to see the next button immediately
+        return trapSheetTab($('results'), e)
       }
-      return
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        hideResults()
+      } else if (e.key === 'Enter' || e.key === ' ') {
+        const f = document.activeElement
+        const button = f?.tagName === 'BUTTON' && $('results').contains(f)
+        // Space scrolls from the heading. Enter retains the shortcut to the main action.
+        if (e.key === ' ' && e.shiftKey && (button || f === document.body)) {
+          // A button's native Shift+Space would click it on keyup.
+          e.preventDefault()
+          resultBody.scrollTop -= resultBody.clientHeight - resultFooterHeight
+          return
+        }
+        if (e.key === ' ' && !button && (f !== document.body || !resultsPrimary?.offsetHeight || resultScrollBy(resultsPrimary))) return
+        e.preventDefault()
+        const btn = button ? f : resultsPrimary
+        if (!e.repeat && btn?.offsetHeight && !btn.disabled) btn.click()
+      }
+      return  // leave native scrolling alone, without running any player shortcuts
     }
     if (viewMenuOpen() && handleViewMenuKey(e)) return
-    if (e.key === 'Escape') {
-      if (handGuideRun && handGuideRun.kind === 'intro') return finishHandIntro('back')
-      if (screen === 'play' || screen === 'exercise' || screen === 'jam') nav.back()
+    if (e.repeat || playerHud?.menuOpen() || !$('importSheet').classList.contains('hidden')) {
+      if (e.repeat && e.code === 'Space') e.preventDefault()
       return
     }
+    if (e.key === 'Escape') {
+      if (handGuideRun && handGuideRun.kind === 'intro') return finishHandIntro('back')
+      if (screen === 'play' && loopPanel?.isOpen()) return loopPanel.close()      // the panel first, then the song
+      if (screen === 'play' || screen === 'exercise' || screen === 'jam' || screen === 'quiz') nav.back()
+      return
+    }
+    if (loopPanel?.modal()) return      // the sheet covers the player: its keys wait
     if (screen !== 'play') return
     if (onRetryKey(e)) return
     if (e.code === 'Space' && !e.target?.closest?.('button, [role="button"], a[href]')) { e.preventDefault(); togglePlay() }
@@ -2208,6 +2442,9 @@ function wireUI() {
 // per finger, so a chord is several fingers; sliding to the next key moves the note; a cancelled touch (the system
 // takes the gesture, the window loses focus, the screen is left) lets go, so nothing is left sounding.
 const stageFingers = new Map()   // pointerId -> pitch
+// MIDI uses channels 0..15 plus 16..31 for a second keyboard. Screen keys
+// must never release the same pitch that a physical keyboard is still holding.
+const SCREEN_CHANNEL = 32
 function stageKeyAt(e) {
   if (screen !== 'play' || !keyboardGeometry) return null
   const r = canvas.getBoundingClientRect()
@@ -2221,7 +2458,12 @@ function stageRelease(id) {
   const pitch = stageFingers.get(id)
   if (pitch === undefined) return
   stageFingers.delete(id)
-  if (![...stageFingers.values()].includes(pitch)) handleNoteOff(pitch)
+  if (![...stageFingers.values()].includes(pitch)) handleNoteOff(pitch, SCREEN_CHANNEL)
+}
+function stagePress(id, pitch) {
+  const alreadyDown = [...stageFingers.values()].includes(pitch)
+  stageFingers.set(id, pitch)
+  if (!alreadyDown) handleNoteOn(pitch, 96, SCREEN_CHANNEL)
 }
 function stageReleaseAll() { for (const id of [...stageFingers.keys()]) stageRelease(id) }
 function mountStageTouch() {
@@ -2231,8 +2473,7 @@ function mountStageTouch() {
     if (pitch == null) return
     e.preventDefault()
     try { canvas.setPointerCapture(e.pointerId) } catch (_e) { /* not needed */ }
-    stageFingers.set(e.pointerId, pitch)
-    handleNoteOn(pitch, 96)
+    stagePress(e.pointerId, pitch)
   })
   canvas.addEventListener('pointermove', (e) => {
     const held = stageFingers.get(e.pointerId)
@@ -2240,12 +2481,12 @@ function mountStageTouch() {
     const pitch = stageKeyAt(e)
     if (pitch == null || pitch === held) return
     stageRelease(e.pointerId)
-    stageFingers.set(e.pointerId, pitch)
-    handleNoteOn(pitch, 96)
+    stagePress(e.pointerId, pitch)
   })
   for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) canvas.addEventListener(type, (e) => stageRelease(e.pointerId))
-  window.addEventListener('blur', stageReleaseAll)
-  document.addEventListener('visibilitychange', () => { if (document.hidden) stageReleaseAll() })
+  const release = () => { stageReleaseAll(); quiz?.releasePad?.() }
+  window.addEventListener('blur', release)
+  document.addEventListener('visibilitychange', () => { if (document.hidden) release() })
 }
 
 /* ============================== Android back button ============================== */
@@ -2257,13 +2498,21 @@ globalThis.__keylightBack = () => {
   const dialog = [...document.querySelectorAll('dialog[open]')].pop()
   if (dialog) { if (dialog.dispatchEvent(new Event('cancel', { cancelable: true }))) dialog.close(); return true }
   if (!$('results').classList.contains('hidden')) { hideResults(); return true }
-  if (!$('onboarding').classList.contains('hidden')) { closeSetup(); return true }
+  if (setup.open) {
+    if (canGoBack(setup.history)) setupBack()
+    else if (setup.connectOnly || !setup.first) closeSetup()
+    else return false  // Android may leave the first welcome, but cannot skip setup
+    return true
+  }
   if (!$('importSheet').classList.contains('hidden')) { closeImportSheet(); return true }
-  if (filterSheetOpen()) { closeFilterSheet(true); return true }
   const guidedRoot = document.querySelector('.guided:not(.hidden)')
   if (guidedRoot) { guidedRoot.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); return true }
-  if (!$('composerPop').classList.contains('hidden')) { closeComposerMenu(true); return true }
+  if ($('libMenuBtn')?.getAttribute('aria-expanded') === 'true') { $('libMenuBtn').click(); return true }
+  if (composerMenuOpen()) { closeComposerMenu(true); return true }
+  if (filterSheetOpen()) { closeFilterSheet(true); return true }
   if (viewMenuOpen()) { closeViewMenu(); return true }
+  if (screen === 'play' && playerHud?.closeMenu()) return true
+  if (screen === 'play' && loopPanel?.isOpen()) { loopPanel.close(); return true }
   return nav.back()
 }
 
@@ -2271,7 +2520,7 @@ globalThis.__keylightBack = () => {
 // Search has no title: its "Search here" pill sits in the middle of the top bar instead
 const SCREEN_TITLES = {
   home: ['', ''], course: ['Course', 'Learn piano step by step'], search: ['Songs', ''], achievements: ['Achievements', 'Your progress on ' + THIS_COMPUTER],
-  quiz: ['', ''], exercise: ['Course', 'Learn piano step by step'], practice: ['Practice', 'Exercises, the Playground and a metronome'], jam: ['Jam', 'Loop and layer your own music'],
+  quiz: ['', ''], exercise: ['Course', 'Learn piano step by step'], practice: ['Practice', 'Short exercises, and places to play freely'], jam: ['Jam', 'Loop and layer your own music'],
   toolbox: ['Scales & chords', 'Pick a key, then practise it'], games: ['Games', 'Hit the notes in time, beat the pass mark'],
   settings: ['Settings', 'Lights, sound and practice']
 }
@@ -2287,7 +2536,7 @@ const NAV_SCREENS = {
     handleBack: () => { const up = $('screen-course').querySelector('.cr-back'); if (up) { up.click(); return true } return false }
   },
   search: {
-    save: (e) => { saveScroll(e); e.params = { text: $('search').value, chip: searchChip } }
+    save: (e) => { saveScroll(e); e.params = { text: $('search').value, chip: searchChip, only: { ...onlySongs } } }
   },
   achievements: { save: saveScroll },
   practice: { save: saveScroll },
@@ -2303,9 +2552,54 @@ const NAV_SCREENS = {
   }
 }
 const scrollOf = {}           // the last scroll of each screen, so a back swipe can show the screen below where it was left
+// The library, course and practice screens can rebuild their buttons while
+// away. Remember the control's identity within its rail, not a detached node.
+function focusKey(button) {
+  if (button.id) return button.id
+  const { returnKey, act, item, id } = button.dataset
+  if (returnKey) return returnKey
+  if (['reco', 'continue', 'home-continue'].includes(act)) return act
+  const row = item || id || button.closest('[data-id]')?.dataset.id
+  return act && row ? act + ':' + row : ''
+}
 function saveScroll(entry) {
   const el = $('screen-' + entry.screen)
   if (el) scrollOf[entry.screen] = entry.scroll = el.scrollTop
+  const from = document.activeElement
+  entry.focus = el?.contains(from) && from.matches('button:focus-visible')
+    ? { key: focusKey(from), region: from.closest('[id]')?.id } : null
+}
+function restoreScreenFocus(entry, back, keyboard) {
+  if ($('app').inert || document.querySelector('dialog[open]')) return
+  const root = $('screen-' + entry.screen)
+  let target
+  if (back && entry.focus?.key) {
+    const region = $(entry.focus.region)
+    if (region && root?.contains(region)) {
+      target = region.matches('button') ? region :
+        [...region.querySelectorAll('button')].find(btn => focusKey(btn) === entry.focus.key)
+    }
+    if (!target?.getClientRects().length || target.disabled) target = null
+  }
+  // Focusing a text field on a phone would summon the on-screen keyboard.
+  if (!target && entry.screen === 'search' && !TOUCH && !IS_NATIVE_HOST) target = $('search')
+  // Browsers can keep the old button active until the next rendering step.
+  const active = document.activeElement
+  if (!target && keyboard && (active === document.body || !active?.getClientRects().length || active.closest('.screen.hidden, dialog:not([open])'))) {
+    if (entry.screen === 'play') target = $('btnPlay').getClientRects().length ? $('btnPlay') : $('back')
+    else if (entry.screen === 'search') target = $('searchChips').querySelector('[aria-pressed="true"]')
+    else if (root) { root.tabIndex = -1; target = root }
+  }
+  if (!target) return
+  target.focus({ preventScroll: true })
+  if (back && root && target.matches('button')) {
+    // Keep an intact scroll position. A different sort order or a rotation
+    // can put the same button outside the restored region.
+    const box = target.getBoundingClientRect(), view = root.getBoundingClientRect()
+    if (box.bottom <= view.top || box.top >= view.bottom || box.right <= view.left || box.left >= view.right) {
+      target.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    }
+  }
 }
 const nav = createNav({
   screens: NAV_SCREENS,
@@ -2315,15 +2609,17 @@ const nav = createNav({
     if (back && entry.screen === 'search' && typeof p.text === 'string') {
       $('search').value = p.text
       searchTerm = p.text.trim().toLowerCase()
-      if (p.chip) searchChip = p.chip
+      if (p.chip) openSongsOn(p.chip, p.only)
     }
     if (back && entry.screen === 'toolbox' && p.tb) Object.assign(tb, p.tb)
     const changed = screen !== entry.screen
+    const keyboard = changed && document.activeElement?.matches(':focus-visible') && document.activeElement !== document.body
     if (back) motionKind = 'back'
     showScreenNow(entry.screen)
     const el = $('screen-' + entry.screen)
-    if (back && el && entry.scroll) el.scrollTop = entry.scroll
+    if (back && el) el.scrollTop = entry.scroll
     else if (!back && changed && el) el.scrollTop = 0   // a new screen opens at its top, not where the last visit left it
+    restoreScreenFocus(entry, back, keyboard)
   }
 })
 // A song or a course item was just passed: the next time the user is back on Home is a calm moment
@@ -2346,6 +2642,8 @@ function showScreen(name, opts = {}) {
   else nav.go(name)
 }
 function showScreenNow(name) {
+  songRequests.cancel()
+  if (name !== 'play' && $('status').matches('.ready-cue, .speed-cue, .wait-cue')) $('status').classList.remove('show')
   if (name !== 'play') lyricsEditor.close()
   closeViewMenu()
   if (name !== 'play') cancelSongGuide()
@@ -2357,6 +2655,7 @@ function showScreenNow(name) {
   if (name !== 'practice' && practiceUi) practiceUi.stopMetronome()      // the metronome only runs while its screen is open
   if (name !== 'quiz' && name !== 'play') courseRun = null
   if (screen === 'play' && name !== 'play') {
+    stageReleaseAll()
     announcedWaitNotes = null
     playerLive?.replaceChildren()
     endTake('left the player')
@@ -2390,7 +2689,7 @@ function showScreenNow(name) {
   if (name === 'settings') showAudioLatency()
   if (name === 'course') course.show()
   if (name !== 'search') closeFilterSheet()
-  if (name === 'search') { renderLibrary(); if (!TOUCH && !IS_NATIVE_HOST) setTimeout(() => $('search').focus(), 50) }   // on a touch screen focusing would open the keyboard over the songs
+  if (name === 'search') renderLibrary()
   if (name === 'achievements') renderAchievements()
   if (name === 'practice' && practiceUi) practiceUi.refresh()
   if (name === 'jam' && !jamUi) jamUi = mountJam($('screen-jam'), jamDeps())
@@ -2466,7 +2765,7 @@ function totalStars() {
     const v = Number(store.get(k, 0))
     if (!Number.isInteger(v) || v < 0 || v > 5) continue
     if (k.startsWith('lumi.best.imported:')) {
-      const file = k.split('.cover-v1.', 1)[0]
+      const file = k.split(/\.(?:cover|parts)-v1\./, 1)[0]
       covers.set(file, Math.max(covers.get(file) || 0, v))
     } else n += v
   }
@@ -2535,12 +2834,23 @@ function pushRecent(file) {
   list.unshift({ file, at: Date.now() })
   store.set('lumi.recent', list.slice(0, 6))
 }
-function bestFor(file) {
-  const record = file?.startsWith('imported:') ? importedSongs.find((r) => r.file === file) : null
+function bestFor(file, key = 'lumi.best.') {
+  const record = file?.startsWith('imported:') ? importedByFile(file) : null
   const arrangement = record?.coverRaw ? record.coverArrangement : null
   const current = HAS_COVERS && arrangement ? { difficulty: arrangement.difficulty, keyRange: coverKeyRange() } : arrangement
-  return store.get('lumi.best.' + coverScoreFile(file, current), 0)
+  return store.get(key + coverScoreFile(file, current) + (arrangement ? '' : partsSuffix(record?.partRoles)), 0)
 }
+// A successful library refresh replaces the array and its records. Index the
+// new snapshot once, then share it between the grid, rail and progress screens.
+let indexedLibrary, libraryByFile
+function importedByFile(file) {
+  if (indexedLibrary !== importedSongs) {
+    libraryByFile = new Map(importedSongs.map(record => [record.file, record]))
+    indexedLibrary = importedSongs
+  }
+  return libraryByFile.get(file)
+}
+const bestPercentFor = (file) => bestFor(file, 'lumi.bestacc.')     // timed runs of the whole song only: 0 until there is one
 // The Studio look shows three stars everywhere (iPhone, iPad, Mac and Windows). Progress is still saved as 0 to 5 (scoring.js,
 // course-engine.js, storage-validation.js), so a saved 4 or 5 reads as three, 2 or 3 as two and 1 as one: nothing stored changes.
 // starsShown comes from studio-copy.js, the one place that maps a saved rating to what is shown.
@@ -2561,9 +2871,16 @@ function coverHTML(item, { stars = 0, size = 'card', img = null, level = null, e
 }
 const isFav = (file) => store.get('lumi.fav.' + file, false)
 const NOTICE_KEY = 'lumi.importNotice.'     // older versions kept the importer's note here; saved records carry it now, this is the fallback
-let searchChip = 'songs'
-let sortMode = 'title'
-const SORT_LABELS = { title: 'Title', level: 'Level', recent: 'Recently played' }
+let searchChip = 'songs'                              // 'songs' | 'lessons' | 'games'
+let onlySongs = { fav: false, imported: false }       // two of the one-tap filters: off again at every start (the others are part of libFilter)
+// Open Songs on something: 'fav' and 'imported' were segments of their own once and still arrive from links and saved places.
+function openSongsOn(chip, only) {
+  onlySongs = { fav: false, imported: false, ...(only || {}) }
+  if (chip in onlySongs) { onlySongs[chip] = true; searchChip = 'songs' } else searchChip = ['lessons', 'games'].includes(chip) ? chip : 'songs'
+}
+const SORT_KEY = 'lumi.libsort'
+const SORT_LABELS = { level: 'Easiest first', title: 'Title', recent: 'Recently played' }
+let sortMode = (() => { const v = store.get(SORT_KEY, 'level'); return Object.hasOwn(SORT_LABELS, v) ? v : 'level' })()
 // Every cover is generated; only the import result may lay the real picture found for a recording over it (opts.photo).
 // A picture that fails to load is removed (wireUI) and the generated art shows.
 const missingCovers = new Set()      // kept for the error handler below
@@ -2574,8 +2891,17 @@ function itemCover(item, opts = {}) {
   return coverHTML(item, { ...rest, img: photo && isSafeCover(item.cover) ? item.cover : null, level: opts.level === false || item.imported ? null : levelName(item.level) })
 }
 const escapeHtml = (t) => String(t || '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]))
+const importedPrints = new WeakMap()
 function allSongs() {
-  const mine = importedSongs.map((r) => ({ file: r.file, id: r.id, title: r.title, artist: r.artist || (r.source === 'audio' ? 'Recording' : 'Imported'), cover: r.cover, imported: true, notes: r.notes, tempo: r.tempo, duration: r.duration, notice: r.importNotice || store.get(NOTICE_KEY + r.file, '') }))
+  const mine = importedSongs.map((r) => ({
+    file: r.file, id: r.id, title: r.title, artist: r.artist || (r.source === 'audio' ? 'Recording' : 'Imported'),
+    cover: r.cover, imported: true, arranged: !!r.coverRaw, notes: r.notes, tempo: r.tempo, duration: r.duration,
+    notice: r.importNotice || store.get(NOTICE_KEY + r.file, ''),
+    get fp() {
+      if (!importedPrints.has(r)) importedPrints.set(r, fingerprintOf(r))
+      return importedPrints.get(r)
+    }
+  }))
   return [...mine, ...LIBRARY]
 }
 const findSong = (file) => allSongs().find((l) => l.file === file)
@@ -2616,8 +2942,9 @@ async function refreshImportedLibrary() {
   renderLibrary(); updateHome()
 }
 
-async function readSongStorage(read) {
+async function readSongStorage(read, signal) {
   try { return await read() } catch (error) {
+    if (signal?.aborted) throw error
     recordDiagnosticFailure('Storage', 'Read saved songs', error)
     libraryReadFailed = true
     const notice = $('libraryStorageNotice')
@@ -2634,16 +2961,35 @@ async function writeSongStorage(write) {
     throw new Error(LIBRARY_READ_ERROR)
   }
   try { return await write() } catch (error) {
+    if (error instanceof BackupError) throw error
     recordDiagnosticFailure('Storage', 'Write saved songs', error)
     status(LIBRARY_WRITE_ERROR)
     throw new Error(LIBRARY_WRITE_ERROR)
   }
 }
 const listImported = () => readSongStorage(dbListSongs)
-const getImported = (id) => readSongStorage(() => dbGetSong(id))
+const getImported = (id, signal) => readSongStorage(() => dbGetSong(id), signal)
 const saveImported = (record) => writeSongStorage(() => dbSaveSong(record))
-const saveImportedBatch = (records) => writeSongStorage(() => dbSaveSongs(records))
-const deleteImported = (id) => writeSongStorage(() => dbDeleteSong(id))
+// Serialize edits and deletion of the same song. A slow edit must not recreate
+// a deleted song, even if a previous operation for that ID failed.
+const songUpdates = new Map()
+function queueSongChange(id, operation) {
+  const run = (songUpdates.get(id) || Promise.resolve()).catch(() => {}).then(operation)
+  songUpdates.set(id, run)
+  const done = () => { if (songUpdates.get(id) === run) songUpdates.delete(id) }
+  run.then(done, done)
+  return run
+}
+function updateStoredSong(id, change) {
+  return queueSongChange(id, async () => {
+    const stored = await getImported(id)
+    if (!stored) throw new Error('This song was removed.')
+    const next = await change(stored)
+    return next ? saveImported(next) : stored
+  })
+}
+const saveImportedBatch = (records, checkCurrent) => writeSongStorage(() => dbSaveSongs(records, checkCurrent))
+const deleteImported = (id) => queueSongChange(id, () => writeSongStorage(() => dbDeleteSong(id)))
 
 function coverTile(item) {
   if (STUDIO) return libTile(item, 'grid')   // Home rails, Recent and the Songs grid share one tile (Illuminated Studio)
@@ -2656,6 +3002,7 @@ function coverTile(item) {
   b.innerHTML = `<button class="cover-btn" aria-label="${escapeHtml(item.title + (songLocked(item) ? ', Keylight Premium' : ''))}">${itemCover(item, { stars: bestFor(item.file), extra })}</button>
     <div class="tile-meta"><div><div class="tile-name">${escapeHtml(item.title)}${songLockBadge(item)}</div><div class="tile-sub">${escapeHtml(item.artist)}${item.heavy ? '<span class="long-tag" title="A long or note-dense piece: slow it down with the speed buttons">Long piece</span>' : ''}</div></div>
     <button class="heart ${fav ? 'on' : ''}" title="Favourite" aria-label="Favourite" aria-pressed="${fav}"><svg><use href="#i-heart"/></svg></button></div>`
+  b.querySelector('.cover-btn').dataset.returnKey = 'song:' + item.file
   b.querySelector('.cover-btn').onclick = (e) => {
     if (e.target.closest('.c-del')) {
       e.stopPropagation()
@@ -2666,7 +3013,7 @@ function coverTile(item) {
   }
   b.querySelector('.heart').onclick = (e) => {
     e.stopPropagation()
-    store.set('lumi.fav.' + item.file, !isFav(item.file))
+    if (!store.set('lumi.fav.' + item.file, !isFav(item.file))) return status('Could not update your favourites.')
     renderLibrary()
     renderRecent()
   }
@@ -2676,12 +3023,24 @@ function coverTile(item) {
 // ---- the Songs tab: a dense grid (or list) of song cards ----
 const VIEW_KEY = 'lumi.libview'
 let libView = store.get(VIEW_KEY, 'grid') === 'list' ? 'list' : 'grid'
-const LEVEL_DOTS = { 'Level 1': 1, 'Level 2': 1, Beginner: 1, Easy: 2, Intermediate: 2, Advanced: 3, Virtuoso: 3 }
 const clock = (secs) => { const t = Math.round(secs); return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0') }
+// The lowest and highest note you would play in a song of your own: with its choice of parts, only the hands' notes.
+const ownRanges = new WeakMap()       // by record: the library is read again after every save
+function songRange(item) {
+  if (!item.imported) return SONG_RANGES[item.file] || null
+  const rec = importedByFile(item.file)
+  if (!rec) return null
+  if (!ownRanges.has(rec)) ownRanges.set(rec, rangeOf(applyPartRoles(rec).notes))
+  return ownRanges.get(rec)
+}
+// A piano cover is arranged for your keys each time it opens. The rest must fit as a whole: a song that would need the octave
+// buttons half way through does not.
+const songFits = (item) => (HAS_COVERS && item.arranged) || fitsKeys(songRange(item), kbKeys(), keysStayAt() ?? kbWindowZero(), keysStayAt() != null)
+const needsMoreKeys = (item) => canMissSongs(kbKeys()) && !!songRange(item) && !songFits(item)
 const songSeconds = (item) => (item.imported ? item.duration : SONG_SECONDS[item.file]) || 0
 // One card of the Songs grid. The cover button, the title block and the heart are siblings (no button inside a button);
-// the cover button stretches over the whole card, the heart and the remove cross sit above it. CSS (library.css) shows
-// the difficulty dots and length on the art in the grid and as text in the list.
+// the cover button stretches over the whole card, the heart and the remove cross sit above it. The level, with the best score once
+// there is one, is always written out under the title. Earned stars and the length sit on the art in the grid and as text in the list.
 // A tile is rebuilt only when something it shows has changed, so typing in search re-parses no cover SVG.
 const libTiles = new Map()      // file -> { sig, node }
 function pruneLibTiles(everything) {
@@ -2689,7 +3048,7 @@ function pruneLibTiles(everything) {
   for (const k of libTiles.keys()) if (!live.has(k)) libTiles.delete(k)
 }
 function libTileCached(item) {
-  const sig = [item.file, item.id, item.notice, item.heavy, item.level, item.duration, isFav(item.file), bestFor(item.file), libView, premium(), coverSignature(item, item.imported ? null : COVER_PRINTS[item.file])].join('~')
+  const sig = [item.file, item.id, item.notice, item.heavy, item.level, item.duration, isFav(item.file), bestFor(item.file), bestPercentFor(item.file), needsMoreKeys(item), libView, premium(), coverSignature(item, item.imported ? null : COVER_PRINTS[item.file])].join('~')
   const hit = libTiles.get(item.file)
   if (hit && hit.sig === sig) return hit.node
   const node = libTile(item)
@@ -2700,22 +3059,21 @@ function libTile(item, view = libView) {
   const b = document.createElement('div')
   b.className = 'cover-tile lib-tile' + (item.imported ? ' is-imported' : '')
   const secs = songSeconds(item), len = secs ? clock(secs) : ''
-  const dots = LEVEL_DOTS[item.level] || 0
-  const flag = item.imported ? '<span class="lib-flag">Imported</span>'
-    : dots ? `<span class="lib-dots" role="img" aria-label="Level: ${escapeHtml(levelName(item.level))}">${[1, 2, 3].map((n) => `<i class="${n <= dots ? 'on' : ''}"></i>`).join('')}</span>` : ''
-  const extra = flag + (len ? `<span class="lib-len">${len}</span>` : '')
   const fav = isFav(item.file)
-  const stars = bestFor(item.file)
-  // the app always shows the row (empty stars for a song not played yet), so every tile has the same height
-  const starRow = stars || STUDIO ? `<span class="lib-stars" role="img" aria-label="${stars ? 'Best: ' + starsOffer(stars) : 'No stars yet'}">${starRowHTML(stars)}</span>` : ''
-  const levelText = item.imported ? 'Imported' : levelName(item.level || '')
+  const stars = bestFor(item.file), list = view === 'list'
+  const starRow = stars ? `<span class="lib-stars" role="img" aria-label="Best: ${starsOffer(stars)}">${starRowHTML(stars)}</span>` : ''
+  const extra = list ? '' : starRow + (len ? `<span class="lib-len">${len}</span>` : '')
+  const levelText = levelLine(item.imported ? 'Imported' : levelName(item.level || ''), bestPercentFor(item.file))
+  const moreKeys = needsMoreKeys(item) ? 'Needs more keys' : ''
+  const artist = item.imported && item.artist === 'Imported' ? '' : item.artist      // the line below says it
   const notice = item.notice ? `<div class="lib-notice" title="${escapeHtml(item.notice)}"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8v.01"/></svg><span>${escapeHtml(item.notice)}</span></div>` : ''
   const premiumLabel = songLocked(item) ? ', Keylight Premium' : ''
-  b.innerHTML = `<button class="cover-btn" aria-label="${escapeHtml(`${item.title}, ${item.artist}${levelText ? ', ' + levelText : ''}${len ? ', ' + len : ''}${premiumLabel}`)}">${itemCover(item, { level: false, extra, size: view === 'list' ? 'thumb' : 'card' })}</button>
-    <div class="tile-meta"><div><div class="tile-name">${escapeHtml(item.title)}${songLockBadge(item)}</div><div class="tile-sub"><span class="lib-artist">${escapeHtml(item.artist)}</span>${item.heavy ? '<span class="long-tag" title="A long or note-dense piece: slow it down with the speed buttons">Long piece</span>' : ''}</div>${starRow}${notice}</div></div>
-    <span class="lib-trail"><span class="lib-level">${escapeHtml(levelText)}</span><span class="lib-len-text">${len}</span></span>
+  b.innerHTML = `<button class="cover-btn" aria-label="${escapeHtml([item.title, artist, levelText, stars ? starsOffer(stars) : '', moreKeys, len].filter(Boolean).join(', ') + premiumLabel)}">${itemCover(item, { level: false, extra, size: list ? 'thumb' : 'card' })}</button>
+    <div class="tile-meta"><div><div class="tile-title"><div class="tile-name">${escapeHtml(item.title)}</div>${songLockBadge(item)}</div><div class="tile-sub"><span class="lib-artist">${escapeHtml(artist)}</span>${item.heavy ? '<span class="long-tag" title="A long or note-dense piece: slow it down with the speed buttons">Long piece</span>' : ''}</div>${levelText ? `<div class="lib-level">${escapeHtml(levelText)}</div>` : ''}${moreKeys ? `<div class="lib-level">${moreKeys}</div>` : ''}${notice}</div></div>
+    <span class="lib-trail">${list ? starRow : ''}<span class="lib-len-text">${len}</span></span>
     <button class="heart ${fav ? 'on' : ''}" title="Favourite" aria-label="${escapeHtml('Favourite: ' + item.title)}" aria-pressed="${fav}"><svg><use href="#i-heart"/></svg></button>
     ${item.imported ? `<button class="lib-del" title="Remove from library" aria-label="${escapeHtml('Remove from library: ' + item.title)}"><svg><use href="#i-close"/></svg></button>` : ''}`
+  b.querySelector('.cover-btn').dataset.returnKey = 'song:' + item.file
   b.querySelector('.cover-btn').onclick = () => openItem(item)
   const del = b.querySelector('.lib-del')
   if (del) del.onclick = (e) => {
@@ -2726,8 +3084,8 @@ function libTile(item, view = libView) {
   heart.onclick = (e) => {
     e.stopPropagation()
     const on = !isFav(item.file)
-    store.set('lumi.fav.' + item.file, on)
-    if (searchChip === 'fav') renderLibrary()          // it leaves this list
+    if (!store.set('lumi.fav.' + item.file, on)) return status('Could not update your favourites.')
+    if (onlySongs.fav) renderLibrary()                 // it leaves this list
     else { heart.classList.toggle('on', on); heart.setAttribute('aria-pressed', String(on)) }   // keeps focus and scroll
     libTiles.delete(item.file)   // the cached tile's signature still has the old heart: rebuild it next time
     refreshSongRail()
@@ -2735,8 +3093,8 @@ function libTile(item, view = libView) {
   }
   return b
 }
-// Sort: Title (A to Z), Level (easiest first, imported songs last) or Recently played
-// (latest first, then the rest by title).
+// Sort: easiest first (imported songs, which have no level, last), Title (A to Z) or Recently played (latest first, then the
+// rest by title). The choice is remembered.
 function sortSongs(list) {
   const byTitle = (a, b) => a.title.localeCompare(b.title)
   let rank = null
@@ -2750,18 +3108,38 @@ function sortSongs(list) {
 // Level and composer filters on the song list (remembered between runs)
 const FILTER_KEY = 'lumi.libfilter'
 // A saved filter from an older version (level and composer only) or a damaged one is cleaned again on every render
-let libFilter = (() => { const f = store.get(FILTER_KEY, {}); const t = (v) => (typeof v === 'string' ? v : ''); return { level: t(f && f.level), composer: t(f && f.composer), era: t(f && f.era), mood: t(f && f.mood), length: t(f && f.length) } })()
+let libFilter = (() => { const f = store.get(FILTER_KEY, {}); const t = (v) => (typeof v === 'string' ? v : ''); return { level: t(f && f.level), composer: t(f && f.composer), era: t(f && f.era), mood: t(f && f.mood), length: t(f && f.length), fits: t(f && f.fits), originals: t(f && f.originals), mine: t(f && f.mine) } })()
 const chipKeys = new Map()      // chip group id -> the values it was built for
-const NO_FILTER = { level: '', composer: '', era: '', mood: '', length: '' }
+const NO_FILTER = { level: '', composer: '', era: '', mood: '', length: '', fits: '', originals: '', mine: '' }
 function setFilter(next) {
-  libFilter = { ...libFilter, ...next }
+  songRequests.cancel()
+  libFilter = { ...libFilter, ...(next.level ? { mine: '' } : next.mine ? { level: '' } : {}), ...next }     // one level, or the two at yours
   store.set(FILTER_KEY, storableFilter(libFilter))
   renderLibrary()
 }
 function clearFilters() {
-  searchTerm = ''; $('search').value = ''
+  onlySongs = { fav: false, imported: false }
   setFilter(NO_FILTER)
 }
+function clearSearch() {
+  songRequests.cancel()
+  searchTerm = ''
+  $('search').value = ''
+  renderLibrary()
+  $('search').focus()
+}
+function focusSearchChip() {
+  $('screen-search').scrollTop = 0
+  $('searchChips').querySelector('[aria-pressed="true"]')?.focus()
+}
+// The row of one-tap filters: any of them together.
+function toggleSongs(name) {
+  if (!(name in onlySongs)) return setFilter({ [name]: libFilter[name] ? '' : 'yes' })
+  songRequests.cancel()
+  onlySongs[name] = !onlySongs[name]
+  renderLibrary()
+}
+const levelsAtMine = (songs) => myLevels(LEVELS, settings.experience, songs, (i) => starsShown(bestFor(i.file)) >= STAR_SLOTS)
 // One group of filter chips: [{ value, label }] with an optional first "all" chip; tapping the chosen one again clears it.
 function renderFilterChips(hostId, field, options, allLabel) {
   const host = $(hostId)
@@ -2778,24 +3156,6 @@ function renderFilterChips(hostId, field, options, allLabel) {
   for (const b of host.children) { const on = b.dataset[field] === libFilter[field]; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)) }
 }
 const renderLevelChips = (levels) => renderFilterChips('levelChips', 'level', levels.map((l) => ({ value: l, label: levelName(l) })), 'All levels')
-// Quick browse above the grid: moods and the composers with most pieces (shown while nothing is typed or filtered)
-function renderBrowse(everything) {
-  const moods = moodsPresent(everything), comps = topComposers(everything, 8)
-  const key = moods.join('|') + '#' + comps.map((c) => c.name + c.count).join('|')
-  const host = $('libBrowse')
-  if (host.dataset.key === key) return
-  host.dataset.key = key
-  const chip = (text, count, set) => {
-    const b = document.createElement('button')
-    b.type = 'button'; b.textContent = text
-    if (count != null) { const n = document.createElement('small'); n.textContent = count; b.appendChild(n); b.setAttribute('aria-label', `${text}, ${count} ${count === 1 ? 'piece' : 'pieces'}`) }
-    b.onclick = () => setFilter(set)
-    return b
-  }
-  $('browseMoods').replaceChildren(...moods.map((m) => chip(m, null, { mood: m })))
-  $('browseComposers').replaceChildren(...comps.map((c) => chip(c.name, c.count, { composer: c.name })))
-  host.dataset.has = moods.length || comps.length ? '1' : ''
-}
 let composerList = []
 function renderComposerList() {
   const q = $('composerSearch').value.trim().toLowerCase()
@@ -2818,7 +3178,8 @@ function openComposerMenu() {
   renderComposerList()
   $('composerPop').classList.remove('hidden')
   $('composerBtn').setAttribute('aria-expanded', 'true')
-  $('composerSearch').focus()
+  $('composerSearch').focus({ preventScroll: IS_NATIVE_HOST })
+  queueFilterLayout()
 }
 function closeComposerMenu(focusButton) {
   if (!composerMenuOpen()) return
@@ -2827,13 +3188,14 @@ function closeComposerMenu(focusButton) {
   if (focusButton) $('composerBtn').focus()
 }
 function wireComposerMenu() {
+  if (IS_NATIVE_HOST) $('composerSearch').placeholder = 'Composer'
   $('composerBtn').onclick = () => (composerMenuOpen() ? closeComposerMenu(true) : openComposerMenu())
-  $('composerSearch').oninput = renderComposerList
+  $('composerSearch').oninput = () => { renderComposerList(); queueFilterLayout() }
   $('composerPop').addEventListener('keydown', (e) => {
+    if (e.isComposing || e.defaultPrevented) return
     const opts = [...$('composerList').querySelectorAll('[role="option"]')]
     const i = opts.indexOf(document.activeElement)
-    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeComposerMenu(true) }
-    else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault()
       if (!opts.length) return
       const next = e.key === 'ArrowDown' ? i + 1 : i - 1
@@ -2844,19 +3206,66 @@ function wireComposerMenu() {
       const pick = opts.find((o) => o.dataset.composer)
       if (pick) pick.click()
     }
-    else if (e.key === 'Tab') closeComposerMenu(false)
   })
-  document.addEventListener('pointerdown', (e) => { if (composerMenuOpen() && !$('composerWrap').contains(e.target)) closeComposerMenu(false) }, true)
+  // Closing an inline picker on pointerdown moves the next row under the
+  // finger before release. A swipe must also leave the picker open.
+  document.addEventListener(IS_NATIVE_HOST ? 'click' : 'pointerdown', (e) => {
+    if (composerMenuOpen() && !$('composerWrap').contains(e.target)) closeComposerMenu(false)
+  }, true)
   $('clearFilters').onclick = clearFilters
 }
 
 // ---- Songs tab chrome: the filter sheet (phone), the grid / list switch ----
 const filterSheetOpen = () => document.body.classList.contains('filters-open')
+let filterLayoutFrame = 0
+// Android resizes the window for the keyboard. WebKit can leave the layout
+// viewport unchanged and pan only the visible portion of the page.
+function sizeFilterPanel() {
+  const view = window.visualViewport
+  const height = view?.height || innerHeight
+  const covered = Math.max(0, innerHeight - height - (view?.offsetTop || 0))
+  const panel = $('filterBar')
+  panel.style.setProperty('--filter-height', height + 'px')
+  $('screen-search').style.setProperty('--filter-covered', covered + 'px')
+  // Large text can put each footer action on a separate row.
+  panel.classList.toggle('fs-short', height <= (document.documentElement.classList.contains('ts-large') ? 600 : 480))
+}
+// In the inline layout scroll only Songs. scrollIntoView({block:'start'})
+// can also pan the entire WebKit page, moving the field behind the iPad
+// status bar. The keyboard can already have panned the visual viewport.
+function revealInlineComposer(field) {
+  const songs = $('screen-search')
+  const visibleTop = (window.visualViewport?.offsetTop || 0) + (parseFloat(getComputedStyle($('app')).paddingTop) || 0)
+  const top = Math.max(songs.getBoundingClientRect().top, visibleTop)
+  const gap = parseFloat(getComputedStyle(songs).scrollPaddingTop) || 0
+  songs.scrollTop += field.getBoundingClientRect().top - top - gap
+}
+function queueFilterLayout() {
+  if (!IS_NATIVE_HOST || !filterSheetOpen() || filterLayoutFrame) return
+  filterLayoutFrame = requestAnimationFrame(() => {
+    filterLayoutFrame = 0
+    if (!filterSheetOpen()) return
+    sizeFilterPanel()
+    const active = document.activeElement
+    if (!$('filterBar').contains(active)) return
+    if (active === $('composerSearch') && $('filterBar').getAttribute('role') === 'group') {
+      revealInlineComposer(active)
+      return
+    }
+    // Keep room for the first result below the field, including when a
+    // keyboard resize changes which part of the sheet can scroll.
+    active.scrollIntoView({ block: active === $('composerSearch') ? 'start' : 'nearest', inline: 'nearest' })
+  })
+}
 function openFilterSheet() {
+  songRequests.cancel()
   document.body.classList.add('filters-open')
   $('openFilters').setAttribute('aria-expanded', 'true')
   // a sheet (modal) on a phone, an inline panel (not modal) on wider windows
   const sheet = matchMedia('(max-width: 699px)').matches
+  if (IS_NATIVE_HOST) sizeFilterPanel()
+  $('filterBar').scrollTop = 0
+  $('filterBar').querySelector('.fs-body').scrollTop = 0
   $('filterBar').setAttribute('role', sheet ? 'dialog' : 'group')
   if (sheet) { $('filterBar').setAttribute('aria-modal', 'true'); $('filterBar').setAttribute('aria-labelledby', 'filterTitle'); $('filterClose').focus({ preventScroll: true }) }
 }
@@ -2864,11 +3273,17 @@ function closeFilterSheet(focusButton) {
   if (!filterSheetOpen()) return
   closeComposerMenu(false)
   document.body.classList.remove('filters-open')
+  if (IS_NATIVE_HOST) {
+    $('filterBar').classList.remove('fs-short')
+    $('filterBar').style.removeProperty('--filter-height')
+    $('screen-search').style.removeProperty('--filter-covered')
+  }
   $('openFilters').setAttribute('aria-expanded', 'false')
   $('filterBar').setAttribute('role', 'group'); $('filterBar').removeAttribute('aria-modal'); $('filterBar').removeAttribute('aria-labelledby')
   if (focusButton) $('openFilters').focus({ preventScroll: true })
 }
 function setLibView(v) {
+  songRequests.cancel()
   libView = v === 'list' ? 'list' : 'grid'
   store.set(VIEW_KEY, libView)
   renderLibrary()
@@ -2880,16 +3295,62 @@ function wireLibraryChrome() {
   $('filterClear').onclick = () => { clearFilters() }
   $('viewGrid').onclick = () => setLibView('grid')
   $('viewList').onclick = () => setLibView('list')
-  // Escape closes the composer list first (its own handler), then the sheet
+  // A list option can have focus despite tabindex=-1. Finish leaving the
+  // picker before the sheet trap tries to find it in the tab order.
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && filterSheetOpen() && !composerMenuOpen()) { e.preventDefault(); e.stopPropagation(); closeFilterSheet(true) }
+    if ((e.key !== 'Tab' && e.key !== 'Escape') || !filterSheetOpen() || e.isComposing || e.defaultPrevented) return
+    // On wide screens filters stay inline while another surface owns focus.
+    if (setup.open || tourIsOpen() || document.querySelector('dialog[open], .guided:not(.hidden), #importSheet:not(.hidden), #libMenu:not(.hidden), #results:not(.hidden)')) return
+    if (e.key === 'Tab' && !e.altKey && !e.ctrlKey && !e.metaKey) {
+      if (composerMenuOpen() && $('composerPop').contains(document.activeElement)) {
+        e.preventDefault()
+        closeComposerMenu(false)
+        $(e.shiftKey ? 'composerBtn' : 'filterClear').focus()
+      } else if ($('filterBar').getAttribute('aria-modal') === 'true') trapSheetTab($('filterBar'), e)
+    } else if (e.key === 'Escape' && !e.repeat) {
+      e.preventDefault(); e.stopPropagation()
+      if (composerMenuOpen()) closeComposerMenu(true)
+      else closeFilterSheet(true)
+    }
   }, true)
+  if (IS_NATIVE_HOST) {
+    window.addEventListener('resize', queueFilterLayout)
+    window.visualViewport?.addEventListener('resize', queueFilterLayout)
+    // A pan can move the keyboard edge while the user scrolls past the
+    // search field. Reposition the sheet without pulling focus back to it.
+    window.visualViewport?.addEventListener('scroll', () => {
+      if (filterSheetOpen() && !filterLayoutFrame) sizeFilterPanel()
+    })
+    // The host can deliver new safe areas after the window resize. Align
+    // focus again when the controls have wrapped to their final positions.
+    if (typeof ResizeObserver === 'function') {
+      new ResizeObserver(queueFilterLayout).observe($('filterBar').querySelector('.fs-body'))
+    }
+  }
   // the sheet is modal only on a phone: when the window changes size, keep the panel open but fix its role
-  matchMedia('(max-width: 699px)').addEventListener('change', (m) => {
+  const narrow = matchMedia('(max-width: 699px)')
+  const updateTrigger = () => {
+    if (narrow.matches) $('openFilters').setAttribute('aria-haspopup', 'dialog')
+    else $('openFilters').removeAttribute('aria-haspopup')
+  }
+  updateTrigger()
+  narrow.addEventListener('change', (m) => {
+    updateTrigger()
     if (!filterSheetOpen()) return
     const f = $('filterBar')
     f.setAttribute('role', m.matches ? 'dialog' : 'group')
-    if (m.matches) { f.setAttribute('aria-modal', 'true'); f.setAttribute('aria-labelledby', 'filterTitle') } else { f.removeAttribute('aria-modal'); f.removeAttribute('aria-labelledby') }
+    if (m.matches) {
+      f.setAttribute('aria-modal', 'true'); f.setAttribute('aria-labelledby', 'filterTitle')
+      if (!f.contains(document.activeElement)) $('filterClose').focus()
+    } else {
+      f.removeAttribute('aria-modal'); f.removeAttribute('aria-labelledby')
+      // Hiding Close can already have moved focus to the document body.
+      const active = document.activeElement
+      if (active === document.body || active === document.documentElement || (f.contains(active) && !active.getClientRects().length)) {
+        f.querySelector('.fs-body button')?.focus()
+      }
+    }
+    queueFilterLayout()
   })
 }
 
@@ -2898,12 +3359,76 @@ function wireLibraryChrome() {
 function refreshSongRail(everything = allSongs()) {
   const rail = $('songRail')
   if (!rail) return
-  const sig = premium() + '|' + everything.map((i) => [i.file, i.id, levelName(i.level), isFav(i.file), bestFor(i.file), coverSignature(i, i.imported ? null : COVER_PRINTS[i.file])].join('~')).join('|')
+  const sig = premium() + '|' + everything.map((i) => [i.file, i.id, levelName(i.level), isFav(i.file), bestFor(i.file), bestPercentFor(i.file), needsMoreKeys(i), coverSignature(i, i.imported ? null : COVER_PRINTS[i.file])].join('~')).join('|')
   if (rail.dataset.sig === sig) return
   rail.dataset.sig = sig
   rail.replaceChildren()
   for (const item of everything) rail.appendChild(coverTile(item))
 }
+let libraryKeys = 0        // how many keys the library was last drawn for, and where they were (a keyboard the app can't move)
+let libraryAt = null
+// The keyboard changed: what fits it did too.
+function refreshFits() {
+  if (libraryKeys && (libraryKeys !== kbKeys() || (libFilter.fits && libraryAt !== keysStayAt()))) renderLibrary()
+}
+function renderSearchEmpty({ counts, matchedSongs, filterOn, noFavs }) {
+  const songs = searchChip === 'songs'
+  // Another tab can still point to the Songs tab's filter recovery action.
+  if (!songs && !counts.songs && matchedSongs) counts = { ...counts, songs: matchedSongs }
+  const filtered = songs && filterOn && matchedSongs > 0 && !!searchTerm
+  const clearQuery = !!searchTerm && !filtered
+  const offerClear = !noFavs && (filterOn || !!searchTerm)
+  const alternatives = clearQuery ? Object.keys(counts).filter(key => counts[key]) : []
+  const emptyKind = offerClear ? 'clear' : noFavs ? 'fav' : 'none'
+  const typed = ($('search').value || '').trim()
+  const excerpt = typed.length > 40 ? Array.from(typed).slice(0, 39).join('') + '…' : typed
+  const message = (STUDIO ? {
+    clear: ['#i-search', searchTerm ? `No match for \u201c${excerpt}\u201d` : 'No song here matches', searchTerm ? 'Check the spelling, try a composer, or add the song from your own files.' : 'Turn off a filter to see more.'],
+    fav: ['#i-heart-empty', 'No saved songs yet', `${TOUCH ? 'Tap' : 'Click'} the heart on any piece to keep it here.`],
+    none: ['#i-note', 'No songs here', 'Nothing matches yet.']
+  } : {
+    clear: ['#i-search', searchTerm ? 'Not in the library yet' : 'No song here matches', searchTerm ? 'Nothing matches that. Try a composer, a mood or part of a title, or add the piece from a file of your own.' : 'Turn off a filter to see more.'],
+    fav: ['#i-heart-empty', 'No favourites yet', 'Tap the heart on any song to keep it here.'],
+    none: ['#i-note', 'No songs here', 'Nothing matches yet.']
+  })[emptyKind]
+  if (filtered) {
+    const labels = [
+      onlySongs.fav && 'Favourites', onlySongs.imported && 'Imported', libFilter.mine && 'My level',
+      libFilter.fits && 'Fits my keys', libFilter.originals && 'Keylight Originals', levelName(libFilter.level),
+      libFilter.composer, libFilter.era, libFilter.mood, libFilter.length && 'Length'
+    ].filter(Boolean)
+    message[1] = matchedSongs === 1 ? '1 song hidden by filters' : `${matchedSongs} songs hidden by filters`
+    message[2] = `Clear ${labels.join(', ')} to see ${matchedSongs === 1 ? 'the match' : 'the matches'}.`
+  } else if (alternatives.length || !songs) {
+    message[1] = `No ${searchChip} match “${excerpt}”`
+    message[2] = alternatives.length ? '' : 'Check the spelling or try fewer words.'
+  }
+  $('searchEmptyIcon').firstElementChild.setAttribute('href', message[0])
+  $('searchEmptyTitle').textContent = message[1]
+  $('searchEmptyText').textContent = message[2]
+  $('searchEmptyActions').classList.toggle('hidden', offerClear)
+  const actions = $('searchEmptyClear')
+  actions.classList.toggle('hidden', !offerClear)
+  for (const button of actions.querySelectorAll('[data-match]')) {
+    const key = button.dataset.match
+    const n = counts[key]
+    button.hidden = !alternatives.includes(key)
+    button.classList.toggle('is-primary', key === alternatives[0])
+    if (!button.hidden) button.textContent = `Show ${n} ${n === 1 ? key.slice(0, -1) : key}`
+  }
+  const clear = actions.querySelector('[data-empty="clear"]')
+  clear.textContent = clearQuery ? 'Clear search' : 'Clear filters'
+  clear.dataset.reset = clearQuery ? 'search' : 'filters'
+  clear.classList.toggle('is-primary', !alternatives.length)
+  const add = actions.querySelector('[data-empty="add"]')
+  add.hidden = !songs || !!filtered || !!alternatives.length
+  add.textContent = STUDIO ? 'Add a song' : 'Import a file'
+  const emptyBtn = (k) => $('searchEmptyActions').querySelector(`[data-empty="${k}"]`)
+  emptyBtn('add').hidden = emptyKind === 'fav'
+  emptyBtn('lessons').hidden = emptyKind !== 'none'
+  emptyBtn('recent').hidden = emptyKind !== 'fav'
+}
+
 function renderLibrary() {
   const grid = $('libraryGrid')
   grid.replaceChildren()
@@ -2914,11 +3439,13 @@ function renderLibrary() {
   composerList = composersOf(everything)
   const eras = erasPresent(everything), moods = moodsPresent(everything)
   const lengths = lengthsPresent(everything.filter((i) => !i.imported), songSeconds)   // offered only when every built-in song has a known length
-  const safe = cleanFilter(libFilter, levels, composerList, { eras, moods, lengths: lengths.map((l) => l.id) })
-  if (importedLibraryLoaded && !libraryReadFailed && Object.keys(safe).some((k) => safe[k] !== libFilter[k])) {
+  const safe = cleanFilter(libFilter, levels, composerList, { eras, moods, lengths: lengths.map((l) => l.id), fits: canMissSongs(kbKeys()), originals: LIBRARY.some((i) => i.artist === ORIGINALS), mine: true })
+  if (importedLibraryLoaded && !libraryReadFailed && Object.keys(NO_FILTER).some((k) => (safe[k] || '') !== (libFilter[k] || ''))) {
     libFilter = safe
     store.set(FILTER_KEY, storableFilter(libFilter))
   }
+  // a piano has every key: this one goes even when your own songs could not be read
+  if (libFilter.fits && !canMissSongs(kbKeys())) { libFilter = { ...libFilter, fits: '' }; store.set(FILTER_KEY, storableFilter(libFilter)) }
   // search: every typed word must be found (accents and case ignored); better matches come first, then the chosen sort
   const words = searchWords(searchTerm)
   let lib = everything
@@ -2927,94 +3454,78 @@ function renderLibrary() {
     ranks = new Map()
     lib = everything.filter((i) => { const r = searchRank(i, words, levelName); if (r) ranks.set(i, r); return r > 0 })
   }
-  if (searchChip === 'fav') lib = lib.filter((i) => isFav(i.file))
-  if (searchChip === 'imported') lib = lib.filter((i) => i.imported)
-  lib = applyFilter(lib, libFilter, songSeconds)
+  const matchedSongs = lib.length
+  if (onlySongs.imported && importedLibraryLoaded && !hasImported) onlySongs.imported = false      // the last one was removed
+  if (onlySongs.fav) lib = lib.filter((i) => isFav(i.file))
+  if (onlySongs.imported) lib = lib.filter((i) => i.imported)
+  const mine = levelsAtMine(LIBRARY)
+  lib = applyFilter(lib, libFilter, songSeconds, songFits, mine)
   let shown = sortSongs(lib)
   if (ranks) shown = shown.sort((a, b) => ranks.get(b) - ranks.get(a))      // stable: equal matches keep the chosen sort
   for (const item of shown) grid.appendChild(libTileCached(item))
   refreshSongRail(everything)
   // tiles of songs that are gone (deleted, or not imported any more) leave the cache on every library change
   pruneLibTiles(everything)
-  const showSongs = searchChip === 'songs' || searchChip === 'fav' || searchChip === 'imported'
+  const showSongs = searchChip === 'songs'
   grid.classList.toggle('hidden', !showSongs)
   $('lessonList').classList.toggle('hidden', searchChip !== 'lessons')
   $('searchGames').classList.toggle('hidden', searchChip !== 'games')
-  const nFilters = filterCount(libFilter)
-  const filterOn = nFilters > 0
-  const noMatch = showSongs && !libraryReadFailed && !lib.length
-  const offerClear = noMatch && (filterOn || !!searchTerm)
+  const nFilters = panelFilterCount(libFilter), nOnly = Number(onlySongs.fav) + Number(onlySongs.imported)
+  const filterOn = filterCount(libFilter) + nOnly > 0
+  renderLessons(words)
+  renderGames(words)
+  const counts = { songs: lib.length, lessons: $('lessonList').childElementCount, games: $('searchGames').childElementCount }
+  const noMatch = !counts[searchChip] && !(showSongs && libraryReadFailed)
+  // favourites, with nothing else on and none saved: that is not a filter to turn off
+  const noFavs = showSongs && noMatch && onlySongs.fav && !searchTerm && filterCount(libFilter) + nOnly === 1
   $('searchEmpty').classList.toggle('hidden', !noMatch)
-  // what the empty state says: no match for a search or filter, no favourites yet, no imported songs yet
-  const emptyKind = offerClear ? 'clear' : searchChip === 'fav' ? 'fav' : searchChip === 'imported' ? 'imported' : 'none'
-  const typed = ($('search').value || '').trim()
-  const EMPTY = (STUDIO ? {
-    clear: ['#i-search', searchTerm ? `No match for \u201c${typed.slice(0, 40)}\u201d` : 'Nothing matches those filters', searchTerm ? 'Check the spelling, try a composer, or add the song from your own files.' : 'Remove a filter to widen the list, or add a file of your own.'],
-    fav: ['#i-heart-empty', 'No saved songs yet', `${TOUCH ? 'Tap' : 'Click'} the heart on any piece to keep it here.`],
-    imported: ['#i-note', 'No songs added yet', `Bring in a recording, MIDI or MusicXML file and Keylight turns it into notes on ${THIS_COMPUTER}.`],
-    none: ['#i-note', 'No songs here', 'Nothing matches yet.']
-  } : {
-    clear: ['#i-search', searchTerm ? 'Not in the library yet' : 'No songs match these filters', searchTerm ? 'Nothing matches that. Try a composer, a mood or part of a title, or add the piece from a file of your own.' : 'Try fewer filters, or add a piece from a file of your own.'],
-    fav: ['#i-heart-empty', 'No favourites yet', 'Tap the heart on any song to keep it here.'],
-    imported: ['#i-note', 'Bring your own music', 'Add a recording, video, MIDI or MusicXML file and it becomes notes you can play along with.'],
-    none: ['#i-note', 'No songs here', 'Nothing matches yet.']
-  })[emptyKind]
-  $('searchEmptyIcon').firstElementChild.setAttribute('href', EMPTY[0])
-  $('searchEmptyTitle').textContent = EMPTY[1]
-  $('searchEmptyText').textContent = EMPTY[2]
-  $('searchEmptyActions').classList.toggle('hidden', offerClear)
-  $('searchEmptyClear').classList.toggle('hidden', !offerClear)
-  $('searchEmptyClear').querySelector('[data-empty="clear"]').hidden = !filterOn && !searchTerm
-  if (STUDIO) {
-    $('searchEmptyClear').querySelector('[data-empty="clear"]').textContent = searchTerm ? 'Clear search' : 'Clear filters'
-    $('searchEmptyClear').querySelector('[data-empty="add"]').textContent = 'Add a song'
-  }
-  const emptyBtn = (k) => $('searchEmptyActions').querySelector(`[data-empty="${k}"]`)
-  emptyBtn('add').hidden = emptyKind === 'fav'
-  emptyBtn('lessons').hidden = emptyKind !== 'none'
-  emptyBtn('recent').hidden = emptyKind !== 'fav'
-  for (const c of document.querySelectorAll('#searchChips [data-chip], #libMenu [data-chip]')) {
+  if (noMatch) renderSearchEmpty({ counts, matchedSongs, filterOn, noFavs })
+  for (const c of document.querySelectorAll('#searchChips [data-chip]')) {
     c.classList.toggle('on', c.dataset.chip === searchChip)
     c.setAttribute('aria-pressed', String(c.dataset.chip === searchChip))
   }
-  if (IS_IOS) {
-    const songsTab = $('searchChips').querySelector('[data-chip="songs"]')
-    songsTab.classList.toggle('on', showSongs)
-    songsTab.setAttribute('aria-pressed', String(showSongs))
+  $('songToggles').classList.toggle('hidden', !showSongs)
+  for (const c of $('songToggles').querySelectorAll('[data-toggle]')) {
+    const name = c.dataset.toggle, on = name in onlySongs ? onlySongs[name] : libFilter[name] === 'yes'
+    c.classList.toggle('on', on)
+    c.setAttribute('aria-pressed', String(on))
+    c.classList.toggle('hidden', (name === 'fits' && !canMissSongs(kbKeys())) || (name === 'imported' && !hasImported))
   }
+  $('fitsWord').textContent = `Fits my ${kbKeys()} keys`
   // the Add a song card is the big invitation until there is a song of your own, then a slim row
-  $('openImport').classList.toggle('hidden', !showSongs || (IS_IOS && noMatch))
+  $('openImport').classList.toggle('hidden', !showSongs)
   $('openImport').classList.toggle('is-first', !hasImported)
   $('libAddSub').textContent = hasImported ? (IS_IOS ? 'From your device, or shared from another app' : 'Audio, video, MIDI or MusicXML') : (IS_IOS ? 'Turn a recording, MIDI or MusicXML file into notes you can play.' : 'Turn a recording, video, MIDI or MusicXML file into notes you can play.')
+  if (!showSongs) closeFilterSheet(false)
   $('filterBar').classList.toggle('hidden', !showSongs)
   $('openFilters').classList.toggle('hidden', !showSongs)
   $('libMeta').classList.toggle('hidden', !showSongs)
   $('libMenuBtn')?.classList.toggle('hidden', !showSongs)
   $('filterBadge').textContent = nFilters; $('filterBadge').classList.toggle('hidden', !nFilters)
   $('openFilters').classList.toggle('active', nFilters > 0)
-  $('openFilters').setAttribute('aria-label', nFilters ? `Filters, ${nFilters} on` : 'Filters')
+  $('openFilters').setAttribute('aria-label', nFilters ? `Filter ${nFilters} active` : 'Filter songs')
   $('filterDone').textContent = lib.length ? `Show ${countLabel(lib.length)}` : 'Show songs'
   grid.classList.toggle('is-list', libView === 'list')
   for (const [id, v] of [['viewGrid', 'grid'], ['viewList', 'list']]) $(id).setAttribute('aria-pressed', String(libView === v))
   renderLevelChips(levels)
+  libraryKeys = kbKeys()
+  libraryAt = keysStayAt()
   renderFilterChips('eraChips', 'era', eras.map((e) => ({ value: e, label: e })))
   renderFilterChips('moodChips', 'mood', moods.map((m) => ({ value: m, label: m })))
   renderFilterChips('lengthChips', 'length', lengths.map((l) => ({ value: l.id, label: `${l.label} (${l.hint.toLowerCase()})` })))
   $('eraSect').classList.toggle('hidden', !eras.length)
   $('moodSect').classList.toggle('hidden', !moods.length)
   $('lengthSect').classList.toggle('hidden', !lengths.length)
-  renderBrowse(everything)
-  $('libBrowse').classList.toggle('hidden', !(showSongs && searchChip === 'songs' && !searchTerm && !filterOn && $('libBrowse').dataset.has))
   $('composerLabel').textContent = libFilter.composer || 'All'
   $('composerBtn').classList.toggle('active', !!libFilter.composer)
-  $('libCount').textContent = countLabel(lib.length)
-  $('clearFilters').classList.toggle('hidden', !(filterOn || searchTerm))
+  const count = searchTerm && lib.length < matchedSongs ? `${lib.length} of ${countLabel(matchedSongs)}` : countLabel(lib.length)
+  $('libCount').textContent = count + (libFilter.mine && !searchTerm ? ` at your level, ${mine.map(levelName).join(' and ')}` : '')
+  $('libMeta').classList.toggle('is-filtered', filterOn && !noMatch)
+  $('clearFilters').classList.toggle('hidden', !filterOn)
   if (composerMenuOpen()) renderComposerList()
   $('sortLabel').textContent = SORT_LABELS[sortMode] || SORT_LABELS.title
   $('sortBtn').classList.toggle('hidden', !showSongs)
   renderToolbox()
-  renderLessons()
-  renderGames()
 }
 
 function renderRecent() {
@@ -3068,8 +3579,8 @@ function updateHome() {
   $('continueArt').innerHTML = itemCover(item, { stars: best, size: 'hero' })
   $('continuePlay').onclick = () => openItem(item)
   $('continuePractise').onclick = () => {
-    if (songLocked(item)) return openPaywall()
-    return openItem(item).then(() => setMode('PRACTISE'))
+    if (songLocked(item)) { songRequests.cancel(); return openPaywall() }
+    return openItem(item).then((opened) => { if (opened) setMode('PRACTISE') })
   }
   // first run: Start here leads into the course's first lesson
   if (!r && !Object.keys(course.progress.lessons).length) {
@@ -3112,8 +3623,6 @@ function updateHome() {
     // the Today numbers wait for the first practice; the light field takes the colours of what the hero shows
     document.body.classList.toggle('no-practice', !Object.values(days).some((v) => v > 0))
     const lesson = COURSE.levels[0].lessons[0]
-    const goalMin = store.get('lumi.days', {})[todayKey()] || 0
-    $('todayLine').textContent = `${streak >= 1 ? streak + (streak === 1 ? ' day' : ' days') + ' in a row' : 'Start a streak'}${dot()}${Math.floor(goalMin / 60)} of ${settings.goalMin} min`
     const amb = lead ? ambientColors({ id: lead.id, title: lead.title }) : firstRun ? ambientColors({ id: lesson.id, title: lesson.title }) : ambientColors(item, item.imported ? null : COVER_PRINTS[item.file] || null)
     ambientCrossfade(amb)
     if (!homeLight) homeLight = mountHomeLight($('continueCard'), { isHome: () => screen === 'home' && !setup.open && !handGuideRun && !tourIsOpen() && !document.querySelector('dialog[open]'), shot: SHOT_MODE, still: !IS_IOS, soundOn: homeRailSoundOn, playNote: homeRailNote })
@@ -3181,14 +3690,14 @@ function ambientCrossfade(amb) {
 }
 
 /* ============================== the Songs header on iPhone/iPad (P6) ============================== */
-// Six rows become three: the title row, the search field with the filter button inside it, and the segments with the mood strip. Sort,
-// view, Favourites, Imported and Clear filters live in ONE menu behind the ... button; every one of them is the same element as before,
-// only moved, so each keeps its id, its handler and its state.
+// The title row, the search field with the filter button inside it, the segments and the one-tap filters. Sort, view and Clear filters
+// live in ONE menu behind the ... button; every one of them is the same element as before, only moved, so each keeps its id, its handler
+// and its state.
 function buildSongsHeader() {
   const field = document.querySelector('#topbar .top-search')
   if (field) field.append($('openFilters'))
-  const strip = $('searchChips')
-  strip.append($('libBrowse'))                                  // the mood and composer shortcuts scroll on the same row as the segments
+  $('search').placeholder = 'Search'
+  $('searchChips').parentElement.append($('songToggles'))
   const btn = document.createElement('button')
   btn.type = 'button'; btn.id = 'libMenuBtn'; btn.className = 'iconbtn'
   btn.setAttribute('aria-label', 'Sort and view'); btn.title = 'Sort and view'; btn.setAttribute('aria-haspopup', 'true'); btn.setAttribute('aria-expanded', 'false'); btn.setAttribute('aria-controls', 'libMenu')
@@ -3197,13 +3706,15 @@ function buildSongsHeader() {
   const menu = document.createElement('div')
   menu.id = 'libMenu'; menu.className = 'lib-menu hidden'; menu.setAttribute('role', 'group'); menu.setAttribute('aria-label', 'Sort and view')
   const row = (label, ...els) => { const d = document.createElement('div'); d.className = 'lm-row'; if (label) { const l = document.createElement('span'); l.className = 'lm-l'; l.textContent = label; d.append(l) } d.append(...els); return d }
-  const shortcuts = document.querySelector('#searchChips .song-shortcuts')
-  menu.append(row('Sort', $('sortBtn')), row('View', document.querySelector('.lib-view')), row('Show', ...shortcuts.querySelectorAll('[data-chip]')), row('', $('clearFilters')))
-  shortcuts.remove()
+  menu.append(row('Sort', $('sortBtn')), row('View', document.querySelector('.lib-view')), row('', $('clearFilters')))
   document.body.append(menu)
-  const open = () => {
+  const place = () => {
     const r = btn.getBoundingClientRect()
     menu.style.setProperty('--lm-top', Math.round(r.bottom + 6) + 'px')
+  }
+  const open = () => {
+    songRequests.cancel()
+    place()
     menu.classList.remove('hidden'); btn.setAttribute('aria-expanded', 'true')
     menu.querySelector('button:not(.hidden)')?.focus({ preventScroll: true })
   }
@@ -3213,6 +3724,18 @@ function buildSongsHeader() {
     if (focus) btn.focus({ preventScroll: true })
   }
   btn.onclick = () => (menu.classList.contains('hidden') ? open() : close(true))
+  // The popover is appended to the body. Return to the trigger before the
+  // browser continues tabbing, so the next stop follows it in the header.
+  menu.addEventListener('keydown', (e) => {
+    if (e.key !== 'Tab' || e.ctrlKey || e.altKey || e.metaKey) return
+    const buttons = [...menu.querySelectorAll('button:not(:disabled)')].filter(b => b.getClientRects().length)
+    if (document.activeElement === (e.shiftKey ? buttons[0] : buttons.at(-1))) close(true)
+  })
+  document.addEventListener('focusin', (e) => {
+    if (!menu.classList.contains('hidden') && !menu.contains(e.target) && e.target !== btn) close(false)
+  })
+  window.addEventListener('resize', () => { if (!menu.classList.contains('hidden')) place() })
+  $('clearFilters').addEventListener('click', () => close(true))
   document.addEventListener('pointerdown', (e) => { if (!menu.classList.contains('hidden') && !menu.contains(e.target) && e.target !== btn && !btn.contains(e.target)) close(false) }, true)
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !menu.classList.contains('hidden')) { e.preventDefault(); e.stopPropagation(); close(true) } }, true)
   new MutationObserver(() => close(false)).observe(document.body, { attributes: true, attributeFilter: ['data-screen'] })
@@ -3232,6 +3755,7 @@ function gameCard(g) {
   const stars = gameBest(g.id)
   const card = document.createElement('button')
   card.className = 'game-card'
+  card.dataset.returnKey = 'game:' + g.id
   card.innerHTML = `<div class="g-art" style="background:${GAME_ART[g.id] || GAME_ART.cascade}"><div class="g-name">${g.name}</div></div>
     <div class="g-meta"><span>${g.sub}${dot()}pass ${Math.round(g.threshold * 100)}%</span>
     <span class="g-stars">${starRowHTML(stars)}</span></div>`
@@ -3242,18 +3766,19 @@ function noteGameCard(g) {
   const stars = gameBest(g.id)
   const card = document.createElement('button')
   card.className = 'game-card'
+  card.dataset.returnKey = 'game:' + g.id
   card.innerHTML = `<div class="g-art" style="background:${GAME_ART[g.id]}"><div class="g-name">${g.name}</div></div>
     <div class="g-meta"><span>${g.sub}</span>
     <span class="g-stars">${starRowHTML(stars)}</span></div>`
   card.onclick = () => startQuiz(g)
   return card
 }
-function renderGames() {
+function renderGames(words = searchWords(searchTerm)) {
   for (const id of ['gameList', 'searchGames']) {
     const wrap = $(id)
     if (!wrap) continue
     wrap.replaceChildren()
-    const found = (g) => !searchTerm || g.name.toLowerCase().includes(searchTerm)
+    const found = (g) => id === 'gameList' || matchesActivity(g, words)
     for (const g of GAMES) if (found(g)) wrap.appendChild(gameCard(g))
     for (const g of NOTE_GAMES) if (found(g)) wrap.appendChild(noteGameCard(g))
   }
@@ -3294,6 +3819,7 @@ function askQuiz(now = performance.now()) {
 }
 function startQuiz(g, run = null) {
   initAudio()
+  const replay = $('quizAgain').matches(':focus-visible')
   quiz?.releasePad?.()
   courseRun = run ? { ownerId: run.ownerId, item: run.item } : null
   quiz = { game: g, every: g.mode === 'every', score: 0, correctKeys: 0, wrong: 0, rounds: run ? run.rounds : 0, course: !!run, until: performance.now() + ROUND_SECONDS * 1000, q: null, askedAt: 0, over: false }
@@ -3307,39 +3833,69 @@ function startQuiz(g, run = null) {
   $('subtitle').textContent = run ? `Course${dot()}${run.rounds} ${quiz.every ? 'rounds' : 'right answers'}, one minute` : 'Games' + dot() + 'one minute'
   askQuiz()
   updateQuiz()
+  if (replay || $('screen-quiz').matches(':focus')) $('quizPad').querySelector('[tabindex="0"]')?.focus({ preventScroll: true })
 }
-// Every-key questions show the full row. Other games offer a one-octave pad on touch screens.
+// The timer starts immediately. A desktop player may have neither MIDI nor a
+// touch screen, so keep the same playable pad available to every player.
 function mountQuizPad() {
   const host = $('quizPad')
+  const hadFocus = host.matches(':focus-within')
   quiz.releasePad?.()
-  const wanted = quiz.every || TOUCH || IS_NATIVE_HOST
-  host.classList.toggle('hidden', !wanted)
-  if (!wanted) { host.replaceChildren(); return }
+  host.classList.remove('hidden')
   host.innerHTML = quiz.every ? padSvg([quiz.base, quiz.base + quiz.keys - 1], { names: false }) : padSvg([60, 71], { names: true })
+  // The SVG paints white keys first. Navigate in pitch order instead.
+  const keys = [...host.querySelectorAll('.ex-key')].sort((a, b) => Number(a.dataset.p) - Number(b.dataset.p))
   const held = new Map()
-  quiz.releasePad = () => {
-    for (const p of new Set(held.values())) handleNoteOff(p)
-    held.clear()
+  function press(key, source) {
+    if (held.has(source) || !quiz || quiz.over) return
+    const p = Number(key.dataset.p)
+    const alreadyDown = [...held.values()].includes(p)
+    held.set(source, p)
+    key.classList.add('down')
+    if (!alreadyDown) handleNoteOn(p, 96, SCREEN_CHANNEL)
   }
-  const release = (e) => {
-    const p = held.get(e.pointerId)
+  function release(source) {
+    const p = held.get(source)
     if (p === undefined) return
-    held.delete(e.pointerId)
-    host.querySelector(`.ex-key[data-p="${p}"]`)?.classList.remove('down')
-    if (![...held.values()].includes(p)) handleNoteOff(p)
+    held.delete(source)
+    if ([...held.values()].includes(p)) return
+    keys.find(key => Number(key.dataset.p) === p)?.classList.remove('down')
+    handleNoteOff(p, SCREEN_CHANNEL)
   }
+  quiz.releasePad = () => { for (const source of held.keys()) release(source) }
   host.onpointerdown = (e) => {
     const k = e.target.closest?.('.ex-key')
     if (!k || e.button > 0) return
     e.preventDefault()
-    const p = Number(k.dataset.p)
     try { k.setPointerCapture(e.pointerId) } catch (_e) { /* not needed */ }
-    held.set(e.pointerId, p)
-    k.classList.add('down')
-    handleNoteOn(p, 96)
+    press(k, e.pointerId)
   }
-  host.onpointerup = release
-  host.onpointercancel = release
+  host.onpointerup = host.onpointercancel = host.onlostpointercapture = e => release(e.pointerId)
+  for (const [i, key] of keys.entries()) {
+    key.setAttribute('role', 'button')
+    key.setAttribute('aria-label', noteName(Number(key.dataset.p)).replace('#', ' sharp '))
+    key.tabIndex = i === 0 ? 0 : -1
+    key.onkeydown = e => {
+      if (e.altKey || e.ctrlKey || e.metaKey || e.isComposing) return
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault()
+        if (!e.repeat) press(key, 'keyboard')
+        return
+      }
+      const next = { ArrowLeft: i - 1, ArrowRight: i + 1, Home: 0, End: keys.length - 1 }[e.key]
+      if (!Number.isInteger(next)) return
+      e.preventDefault()
+      if (!keys[next]) return
+      key.tabIndex = -1
+      keys[next].tabIndex = 0
+      keys[next].focus()
+    }
+    key.onkeyup = e => { if (e.key === 'Enter' || e.key === ' ') release('keyboard') }
+    key.onblur = () => release('keyboard')
+    // VoiceOver can activate the SVG key without sending pointer or key events.
+    key.onclick = e => { if (e.detail === 0) { press(key, 'click'); release('click') } }
+  }
+  if (hadFocus) keys[0]?.focus({ preventScroll: true })
 }
 function quizPress(pitch, now = performance.now()) {
   if (!quiz || quiz.over || screen !== 'quiz') return
@@ -3366,13 +3922,21 @@ function quizPress(pitch, now = performance.now()) {
 }
 function finishQuiz() {
   quiz.over = true
-  if (quiz.course && courseRun) return finishCourseQuiz()
+  const focused = $('quizPad').matches(':focus-within')
+  quiz.releasePad?.()
+  $('quizPad').classList.add('hidden')
+  if (quiz.course && courseRun) {
+    finishCourseQuiz()
+    if (focused) ($('quizBack').classList.contains('primary') ? $('quizBack') : $('quizAgain')).focus()
+    return
+  }
   const stars = starsFor(quiz.score)
   if (stars > gameBest(quiz.game.id)) store.set('lumi.game.' + quiz.game.id, stars)
   $('quizPrompt').classList.remove('wrong')
   $('quizPrompt').textContent = '★'.repeat(starsShown(stars)) + '☆'.repeat(STAR_SLOTS - starsShown(stars))
   $('quizHelp').textContent = quiz.score + (quiz.score === 1 ? ' note' : ' notes') + ' in a minute'
   $('quizAgain').classList.remove('hidden')
+  if (focused) $('quizAgain').focus()
 }
 // Every-key rounds must be completed and accuracy is measured per key.
 function finishCourseQuiz() {
@@ -3413,11 +3977,9 @@ function quizHintPitches(now = performance.now()) {
 }
 
 async function startGame(g) {
-  if (!libraryAllowed(g.file)) { void openPaywall(); return }
-  try {
-    const res = await fetch('songs/' + g.file)
-    if (!res.ok) throw new Error('HTTP ' + res.status)
-    song = await loadSongFile({ name: g.file, text: () => res.text() })
+  if (!libraryAllowed(g.file)) { songRequests.cancel(); void openPaywall(); return false }
+  return openBuiltIn('game', g.file, (loaded) => {
+    song = loaded
     const meta = LIBRARY.find((l) => l.file === g.file) || {}
     song.file = g.file
     song.title = meta.title || song.title
@@ -3438,7 +4000,7 @@ async function startGame(g) {
     $('subtitle').textContent = 'Arcade' + dot() + (g.rate !== 1 ? Math.round(g.rate * 100) + '% speed' + dot() : '') + 'pass mark ' + Math.round(g.threshold * 100) + '%'
     syncHudButtons(); resize()
     status('Game ready. Press Play. Score above ' + Math.round(g.threshold * 100) + '% to pass.')
-  } catch (e) { status('Could not start game: ' + e.message) }
+  })
 }
 
 /* ============================== lessons ============================== */
@@ -3470,13 +4032,11 @@ const stepLabel = (step) => (step === 'PLAY' ? 'Challenge' : step === 'PRACTISE'
 function nextLessonStep(lesson) {
   return LESSON_STEPS.find((st) => !lessonStepDone(lesson.id, st)) || 'PLAY'
 }
-function renderLessons() {
+function renderLessons(words = searchWords(searchTerm)) {
   const wrap = $('lessonList')
   if (!wrap) return
   wrap.replaceChildren()
-  const list = searchTerm
-    ? LESSONS.filter((l) => (l.title + ' ' + l.sub).toLowerCase().includes(searchTerm))
-    : LESSONS
+  const list = LESSONS.filter(l => matchesActivity(l, words))
   list.forEach((lesson) => {
     const idx = LESSONS.indexOf(lesson)
     const unlocked = lessonUnlocked(idx)
@@ -3494,6 +4054,7 @@ function renderLessons() {
       <div class="lesson-steps">${steps}</div>
       <div class="lesson-progress">${lessonComplete(lesson) ? 'Completed' : unlocked ? 'Next up' : 'Finish the previous lesson to unlock'}</div></div>`
     card.querySelectorAll('button.step').forEach((b) => {
+      b.dataset.returnKey = 'lesson:' + lesson.id + ':' + b.dataset.step
       b.onclick = () => { if (unlocked) startLessonStep(lesson, b.dataset.step) }
     })
     wrap.appendChild(card)
@@ -3517,11 +4078,9 @@ function renderLessons() {
 }
 
 async function startLessonStep(lesson, step) {
-  if (!libraryAllowed(lesson.file)) { void openPaywall(); return }
-  try {
-    const res = await fetch('songs/' + lesson.file)
-    if (!res.ok) throw new Error('HTTP ' + res.status)
-    song = await loadSongFile({ name: lesson.file, text: () => res.text() })
+  if (!libraryAllowed(lesson.file)) { songRequests.cancel(); void openPaywall(); return false }
+  return openBuiltIn('lesson', lesson.file, (loaded) => {
+    song = loaded
     const meta = LIBRARY.find((l) => l.file === lesson.file) || {}
     song.file = lesson.file
     song.title = meta.title || song.title
@@ -3546,7 +4105,7 @@ async function startLessonStep(lesson, step) {
     $('title').textContent = lesson.title
     $('subtitle').textContent = lessonSubtitle(step, player.rate)
     syncHudButtons(); resize(); status('Lesson: press Play')
-  } catch (e) { status('Could not start lesson: ' + e.message) }
+  })
 }
 
 // The subtitle under a lesson's title: the step, and its speed when not full speed.
@@ -3567,20 +4126,24 @@ function exerciseStars() { return store.get(exerciseKey(), 0) }
 function renderToolbox() {
   const tonicWrap = $('tbTonic')
   if (!tonicWrap) return
-  tonicWrap.replaceChildren()
-  TONICS.forEach((name, i) => {
+  // Keep the focused key in the DOM when changing key, hand or exercise.
+  if (!tonicWrap.childElementCount) TONICS.forEach((name, i) => {
     const b = document.createElement('button')
     b.textContent = name
-    b.classList.toggle('on', tb.tonic === i)
     b.onclick = () => { tb.tonic = i; renderToolbox() }
     tonicWrap.appendChild(b)
   })
+  const select = (btn, on) => {
+    btn.classList.toggle('on', on)
+    btn.setAttribute('aria-pressed', String(on))
+  }
+  for (const [i, btn] of [...tonicWrap.children].entries()) select(btn, tb.tonic === i)
   for (const b of document.querySelectorAll('#tbType button')) {
-    b.classList.toggle('on', b.dataset.t === tb.type)
+    select(b, b.dataset.t === tb.type)
     b.onclick = () => { tb.type = b.dataset.t; renderToolbox() }
   }
   for (const b of document.querySelectorAll('#tbHand button')) {
-    b.classList.toggle('on', b.dataset.h === tb.hand)
+    select(b, b.dataset.h === tb.hand)
     b.onclick = () => { tb.hand = b.dataset.h; renderToolbox() }
   }
   $('tbStart').onclick = startExercise
@@ -3937,6 +4500,7 @@ function songGuideScene() {
 // The course hands an item here to play it. Toolbox exercises and pieces run in the practice
 // player, note games in the quiz screen; onFinish / finishQuiz report the result to the course.
 function runCourseItem(item, ctx) {
+  songRequests.cancel()
   const p = item.params
   const run = { ownerId: ctx.ownerId, item }
   handIntroNextStarted = true
@@ -3948,9 +4512,9 @@ function runCourseItem(item, ctx) {
       return startQuiz({ ...g, names: p.names, mode: p.mode }, { ...run, rounds: p.rounds || 10 })
     }
     if (item.type === 'piece') {
-      return startCoursePiece(run, ctx.levelNum).then(() => {
+      return startCoursePiece(run, ctx.levelNum).then((opened) => {
         // the first lesson's first piece: a short tour of the controls, once (not under the self-test, which drives the page itself)
-        if (p.watchFirst && ctx.levelNum === 1 && courseRun && courseRun.item === item && !location.search.includes('selftest')) maybeStartTour()
+        if (opened && p.watchFirst && ctx.levelNum === 1 && courseRun && courseRun.item === item && !location.search.includes('selftest')) maybeStartTour()
       })
     }
     if (EXERCISE_TYPES.has(item.type)) return startCourseExercise(run)
@@ -3987,8 +4551,8 @@ function mountExerciseScreen(item, host) {
   const ctxNow = () => { const c = audioContext(); return c ? c.currentTime : 0 }
   const deps = {
     now: () => performance.now(),
-    press: (p) => handleNoteOn(p, 90, 0),
-    release: (p) => handleNoteOff(p, 0),
+    press: (p) => handleNoteOn(p, 90, SCREEN_CHANNEL),
+    release: (p) => handleNoteOff(p, SCREEN_CHANNEL),
     schedule: (p, vel, off, dur) => { if (audioContext()) scheduleNote(p, vel, ctxNow() + Math.max(0.01, off), dur) },
     click: (accent, delay) => { if (audioContext()) click(accent, ctxNow() + Math.max(0, delay)) },
     stopSound: () => { cancelScheduled(); cancelClicks() },
@@ -4053,7 +4617,7 @@ const PRACTICE_SCREENS = {
   jam: () => { initAudio(); showScreen('jam') },
   metronome: () => {
     showScreen('practice')
-    const panel = document.querySelector('.pr-metro')
+    const panel = practiceUi.openMetronome()
     if (panel) {
       panel.scrollIntoView({ block: 'center' })
       panel.querySelector('button')?.focus()
@@ -4097,16 +4661,20 @@ function renderPracticeRail() {
 async function startCoursePiece(run, levelNum) {
   const { item } = run, p = item.params
   initAudio()
-  let s, meta = null, sourceFile = ''
   if (p.song) {
     // lessons name a registered library id; a raw file path from older data still opens
-    meta = LIBRARY.find((l) => l.id === p.song || l.file === p.song) || null
+    const meta = LIBRARY.find((l) => l.id === p.song || l.file === p.song) || null
     const file = meta ? meta.file : /\.(xml|musicxml|midi?)$/i.test(p.song) ? p.song : null
-    if (!file) { status('That piece is not in the library: ' + p.song); return }
-    try { s = await loadSongFile(await fetchLibraryFile(file)) } catch (e) { status('Could not load the piece: ' + e.message); return }
-    if (meta && meta.tempoScale) applyTempoScale(s, meta.tempoScale)   // the library's default tempo (docs/SONG-TEMPOS.md)
-    sourceFile = file
-  } else s = buildPieceSong(p, item.title)
+    if (!file) { status('That piece is not in the library'); return false }
+    return openBuiltIn('piece', file, (s) => {
+      if (meta?.tempoScale) applyTempoScale(s, meta.tempoScale)
+      return playCoursePiece(run, levelNum, s, file, meta)
+    })
+  }
+  return playCoursePiece(run, levelNum, buildPieceSong(p, item.title))
+}
+function playCoursePiece(run, levelNum, s, sourceFile = '', meta = null) {
+  const { item } = run, p = item.params
   if (typeof cancelSongGuide === 'function') cancelSongGuide()   // typeof: scripts/test-course.js runs this function on its own
   resetSession()
   song = s
@@ -4139,20 +4707,32 @@ async function startCoursePiece(run, levelNum) {
   syncHudButtons(); resize()
   status(p.watchFirst ? 'Press Play to listen and follow the keys' : 'Ready: play the lit key to start. The song waits for you')
   if (!p.watchFirst && typeof maybeGuideHands === 'function') maybeGuideHands()
+  return true
 }
 
 /* ============================== song loading ============================== */
 // A built-in song's file as the loader wants it: MIDI is binary, MusicXML is text
-async function fetchLibraryFile(file) {
-  const res = await fetch('songs/' + file)
+async function fetchLibraryFile(file, signal) {
+  const res = await fetch('songs/' + file, { signal })
   if (!res.ok) throw new Error('HTTP ' + res.status)
   return /\.midi?$/i.test(file) ? { name: file, arrayBuffer: () => res.arrayBuffer() } : { name: file, text: () => res.text() }
 }
+function openBuiltIn(kind, file, start, options) {
+  return songRequests.open(kind, async signal => loadSongFile(await fetchLibraryFile(file, signal), options), start)
+}
+function retryPlayerLoad(kind, error, signal) {
+  recordDiagnosticFailure('Player', 'Open ' + kind, error)
+  const detail = kind === 'saved song'
+    ? 'Keylight couldn’t read your saved songs. Try again or return to the library.'
+    : 'Keylight couldn’t read the file. Try again or choose something else.'
+  return askConfirm(`Couldn’t open this ${kind}`, detail, 'Try again', false, signal)
+}
 async function openLibrary(file) {
-  if (!libraryAllowed(file)) { void openPaywall(); return }
-  try {
-    song = await loadSongFile(await fetchLibraryFile(file))
-    const meta = LIBRARY.find((l) => l.file === file) || {}
+  if (!libraryAllowed(file)) { songRequests.cancel(); void openPaywall(); return false }
+  const meta = LIBRARY.find((l) => l.file === file) || {}
+  return openBuiltIn('song', file, (loaded) => {
+    song = loaded
+    if (song.ticks) addMidiScore(song, meta.id)
     if (meta.tempoScale) applyTempoScale(song, meta.tempoScale)   // Mutopia default tempo (docs/SONG-TEMPOS.md)
     song.file = file
     song.title = meta.title || song.title
@@ -4160,36 +4740,43 @@ async function openLibrary(file) {
     if (meta.licence) { song.credit = mutopiaCredit(meta); song.creditSource = meta.source; song.heavy = !!meta.heavy }
     pushRecent(file)
     startSong()
-  } catch (e) { status('Could not load song: ' + e.message) }
+  }, { ticks: !!meta.mutopiaId })
 }
 
 async function openImported(id) {
-  let rec
-  try { rec = await getImported(id) } catch { return }
-  try {
-    if (!rec) { status('That song is no longer in your library'); await loadImportedLibrary(); return }
+  return songRequests.open('saved song', signal => getImported(id, signal), async (rec) => {
+    if (!rec) status('That song is no longer in your library')
+    if (!rec || libraryReadFailed) {
+      const refresh = loadImportedLibrary().catch(error => {
+        recordDiagnosticFailure('Storage', 'Refresh saved songs', error)
+        status('Saved song library unavailable. Open Songs and try again.')
+      })
+      if (!rec) { await refresh; return false }
+    }
     if (HAS_COVERS && rec.coverRaw) rec = rearrangeCover(rec, rec.coverArrangement?.difficulty || 'easy', coverKeyRange())
-    song = { title: rec.title, artist: rec.artist, notes: rec.notes, duration: rec.duration, tempo: rec.tempo,
-      timeSignature: rec.timeSignature || null, parts: rec.parts || null, bars: rec.bars || null, score: rec.score || null,
+    const { notes, appNotes } = applyPartRoles(rec)
+    song = { title: rec.title, artist: rec.artist, notes, appNotes, duration: rec.duration, tempo: rec.tempo,
+      timeSignature: rec.timeSignature || null, parts: rec.parts || null, partRoles: appliedRoles(rec), hasParts: !rec.coverRaw && songParts(rec).length > 0, bars: rec.bars || null, score: rec.score || null,
       cover: rec.cover, coverRaw: rec.coverRaw, coverArrangement: rec.coverRaw ? rec.coverArrangement : null, lyricWords: rec.lyricWords, lyrics: rec.lyrics,
       lyricsFromFile: rec.lyricsFromFile, audio: rec.audio, source: rec.source, file: rec.file, importedId: rec.id }
     pushRecent(rec.file)
     startSong()
-  } catch (e) { status('Could not open song: ' + e.message) }
+  })
 }
 
 async function openFile(file) {
-  try {
-    song = await loadSongFile(file)
+  return songRequests.open('song', () => loadSongFile(file), (loaded) => {
+    song = loaded
     song.file = file.name
     song.artist = song.artist || 'Imported'   // a score's composer beats the placeholder
     startSong()
-  } catch (e) { status('Could not read song: ' + e.message) }
+  })
 }
 
 // Every song, lesson, game or exercise start clears what the last one left behind:
 // free play, game/lesson/exercise state and any light ceremony still running.
 function resetSession({ exercise = null, lesson = null, game = null } = {}) {
+  loopPanel?.close(false)
   lyricsEditor.close()
   sessionLibraryFile = ''   // a practice or inline course piece has no library file behind it
   cancelSongGuide()
@@ -4234,7 +4821,9 @@ function loadIntoPlayer(song, preserveTransport = false) {
   if (range.start != null) hintOffKeys(song, range.start)
   setKeyboardWindow(song.fitStart)
   song.handCounts = player.handCounts()     // notes per hand on the keys: Hands skips an empty one
-  if (settings.rate && settings.rate !== 1) player.setRate(settings.rate)
+  // a recording cannot play as slowly as notes can, so a slower speed kept from another song stops at its limit
+  const rate = settings.rate && settings.rate !== 1 ? (song.audio ? Math.max(settings.rate, clampRate(settings.rate, true)) : settings.rate) : 1
+  if (rate !== 1) player.setRate(rate)
 }
 
 let lastSongKey = null, playHintDismissed = ''
@@ -4281,9 +4870,28 @@ function startSong() {
 }
 
 // Sheet music, for a song that has a score: only a song played from the library (a lesson, game
-// or exercise has its own steps to follow), and not for MIDI or a recording, which have no
-// written score to show.
+// or exercise has its own steps to follow), and not for an imported MIDI file or a recording: nobody knows
+// how those were written down. The built-in MIDI pieces were made from notation, see midi-score.js.
 const sheet = new SheetStrip($('sheetStrip'), $('sheetMusic'))
+// The line under the staff: where a written-from-MIDI page comes from (while the song stands still, so it never lies on moving
+// notes), and what the wait is for while a page is being drawn.
+let sheetDrawing = false
+function syncSheetNote(moving) {
+  const made = !!(song && song.score && song.score.made), note = $('sheetNote')
+  const text = sheetDrawing ? 'Drawing the sheet music' : made ? 'Made from MIDI. A printed score can differ.' : ''
+  const hide = !text || (moving && !sheetDrawing)
+  if (note.hidden !== hide) note.hidden = hide
+  if (text && note.textContent !== text) note.textContent = text
+  note.classList.toggle('is-busy', sheetDrawing)
+  const live = sheetDrawing ? text : ''            // spoken once; the line about MIDI is there to be read, not said at every pause
+  if ($('sheetLive').textContent !== live) $('sheetLive').textContent = live
+}
+sheet.beforeDraw = async () => {
+  sheetDrawing = true
+  syncSheetNote(false)
+  // two frames, so the words are on screen before the page stands still; a hidden page has no frames to wait for
+  if (document.visibilityState === 'visible') await new Promise((done) => { const t = setTimeout(done, 120); requestAnimationFrame(() => requestAnimationFrame(() => { clearTimeout(t); done() })) })
+}
 let sheetErrorLogged = false
 const songHasSheet = () => !!(song && song.score && player && !freeplay && !lessonMeta && !gameMeta && !exerciseMeta && !courseRun)
 function applySheet() {
@@ -4304,10 +4912,12 @@ function applySheet() {
   const on = has && (settings.sheet || only)
   const box = $('sheetStrip')
   box.classList.toggle('sheet-only', only)
+  box.classList.toggle('is-made', on && !!song.score.made)
   box.classList.toggle('hidden', !on)
   resize()
-  if (!on) { sheet.cancel(); return }
-  sheet.show(song.score).catch((e) => {
+  if (!on) { sheet.cancel(); sheetDrawing = false; return }
+  sheet.show(song.score).then((drawn) => { if (drawn) { sheetDrawing = false; syncSheetNote(!!player?.active) } }).catch((e) => {
+    sheetDrawing = false
     console.log('SHEET could not draw: ' + (e && e.message))
     status('Could not show the sheet music: ' + (e && e.message))
     box.classList.add('hidden')
@@ -4319,15 +4929,17 @@ function applySheet() {
 }
 function hideSheet() {
   sheet.cancel()
+  sheetDrawing = false
   $('sheetMissing').classList.add('hidden')
   $('screen-play').classList.remove('sheet-only')
-  $('sheetStrip').classList.remove('sheet-only')
+  $('sheetStrip').classList.remove('sheet-only', 'is-made')
   $('btnSheet').classList.add('hidden')
   if (!$('sheetStrip').classList.contains('hidden')) { $('sheetStrip').classList.add('hidden'); resize() }
 }
 // Per frame, and a failure here must not cost the lights and the HUD that come after it.
 function updateSheet(snap) {
   if ($('sheetStrip').classList.contains('hidden')) return
+  syncSheetNote(snap.playing || snap.waiting)
   const due = snap.waiting ? (snap.waitNotes || []).filter((n) => snap.needPitches.has(n.pitch)) : snap.activeNotes
   try { sheet.update(snap.position, due) } catch (e) { if (!sheetErrorLogged) { sheetErrorLogged = true; console.log('SHEET update failed: ' + (e && e.message)) } }
 }
@@ -4363,14 +4975,15 @@ function applySongMedia(s) {
 function syncRecording() {
   if (!player) return
   if (hasRecording()) {
-    if (player.epoch !== recordingEpoch) {
+    const changed = player.epoch !== recordingEpoch
+    const until = player.clockRunning
+      ? Math.min(player.nextWaitTime(), player.loop.on && player.loop.b != null ? player.loop.b : Infinity, player.end)
+      : null
+    if (changed || until !== recordingUntil) {
       recordingEpoch = player.epoch
-      pauseRecording()
-      if (player.clockRunning) {
-        // stop exactly at the next wait, loop end or section end
-        const until = Math.min(player.nextWaitTime(), player.loop.on && player.loop.b != null ? player.loop.b : Infinity, player.end)
-        playRecording(Math.max(0, player._anchorPos), player.rate, player._anchorAt, until)
-      }
+      recordingUntil = until
+      if (changed) pauseRecording()
+      if (player.clockRunning) playRecording(Math.max(0, player._anchorPos), player.rate, player._anchorAt, until, !changed)
     } else if (player.clockRunning && player.now() > player._anchorAt + 0.3) {
       // media elements drift a little: pull it back when it's audibly off
       const at = recordingPosition()
@@ -4385,11 +4998,26 @@ function syncRecording() {
   if (player.clockRunning) playBacking(Math.max(0, player._anchorPos), player.rate, player.mode === 'WATCH', player._anchorAt)
 }
 
+// Which hand plays which part of an added song (song-parts.js)
+const canChooseParts = () => canEditLyrics() && !song.coverRaw && song.hasParts
+// the choice as the player uses it: null when the song is played as the file has it
+const appliedRoles = (rec) => (rec.coverRaw ? null : cleanPartRoles(rec.partRoles, rec))
+const partsDialog = mountPartsDialog({
+  $, notice: status, appIsSilent: () => settings.accompany === false,
+  save: async (id, change, from) => {
+    const saved = await updateStoredSong(id, (stored) => ({ ...change(stored), edited: Date.now() }))
+    if (importedRecord?.id === id) { importedRecord = saved; updateImportResultMeta(saved) }
+    await loadImportedLibrary()
+    // from the player: play it with the new parts, unless another song has been opened since
+    if (from === 'player' && song?.importedId === id) await openImported(id)
+  }
+})
 function canEditLyrics() {
   return !!song?.importedId && !freeplay && !lessonMeta && !gameMeta && !exerciseMeta && !courseRun && !tvLayoutOn()
 }
 
 function syncLyricEditorButton() {
+  $('btnParts').classList.toggle('hidden', !canChooseParts())
   const button = $('btnEditLyrics')
   const enabled = canEditLyrics()
   const label = song?.lyricWords?.length || song?.lyrics?.synced?.length ? 'Lyric timing' : 'Add lyrics'
@@ -4444,12 +5072,14 @@ function beginLyricTiming(target) {
 }
 
 async function saveSongLyrics(target, fingerprint, fields) {
-  const fresh = await getImported(target.importedId)
-  if (!fresh) return { message: 'This song was removed' }
-  if (lyricsFingerprint(fresh) !== fingerprint) {
-    return { message: 'The lyrics changed while you were editing. Open them again.', keepOpen: true }
-  }
-  await saveImported({ ...fresh, ...fields, edited: Date.now() })
+  let refused = null
+  if (!await getImported(target.importedId)) return { message: 'This song was removed' }
+  await updateStoredSong(target.importedId, (fresh) => {
+    if (lyricsFingerprint(fresh) === fingerprint) return { ...fresh, ...fields, edited: Date.now() }
+    refused = { message: 'The lyrics changed while you were editing. Open them again.', keepOpen: true }
+    return null
+  })
+  if (refused) return refused
   await loadImportedLibrary()
   if (song !== target) return
   Object.assign(song, fields)
@@ -4471,8 +5101,8 @@ function updateLyrics(pos) {
   if (i === lyricIndex) return
   lyricIndex = i
   const now = $('lyNow')
-  now.textContent = i >= 0 ? lines[i].text : ''
-  $('lyNext').textContent = lines[i + 1] ? lines[i + 1].text : ''
+  now.textContent = syncedText(lines, i)
+  $('lyNext').textContent = syncedText(lines, i + 1)
   now.classList.remove('swap'); void now.offsetWidth; now.classList.add('swap')
 }
 
@@ -4482,6 +5112,7 @@ let camPicking = null       // manual calibration: null, 'a' (left key), 'b' (ri
 const camStatus = (t) => { const el = $('camStatus'); if (el) el.textContent = t }
 
 async function refreshCameraList() {
+  if (IS_NATIVE_HOST) return   // no camera in the iPhone, iPad and Android apps: never ask the system for the list
   try {
     const cams = await listCameras()
     const sel = $('camSelect')
@@ -4491,7 +5122,7 @@ async function refreshCameraList() {
 }
 
 async function startCamera() {
-  if (IS_IOS) return   // no camera in the iPhone/iPad app
+  if (IS_NATIVE_HOST) return   // no camera in the iPhone, iPad and Android apps
   tracker = tracker || new HandTracker()
   tracker.onEnded = () => { stopCamera(); camStatus('Camera disconnected'); status('The camera disconnected') }
   tracker.mirror = !!settings.camMirror
@@ -4631,7 +5262,8 @@ function fingerHover(geo) {
   const src = airSource?.selected() ? airSource.tracker : cameraOn() ? tracker : null
   if (!src || !src.calib || !geo || !geo.keys || !geo.keys.length) return out
   const k0 = geo.keys[0], kN = geo.keys[geo.keys.length - 1]
-  for (const f of src.fingertipsOverKeys(0.12 * 24 / kbKeys())) {
+  const maxOff = src === airSource?.tracker ? airwaveMaxOff(kbKeys()) : 0.12 * 24 / kbKeys()
+  for (const f of src.fingertipsOverKeys(maxOff)) {
     const x = k0.cx + f.t * (kN.cx - k0.cx)
     // nearest key; a black key only when the tip is close to its centre
     let best = null, bestD = Infinity
@@ -4688,12 +5320,25 @@ function refreshPlayingCover() {
 }
 
 async function openImportSheet() {
+  songRequests.cancel()
   try {
-    if (!premium() && !await openPaywall()) return
-    if (premium() && !activeSongImport) showImportSheet()
+    const recovery = IS_IOS && pendingRecording && globalThis.keylightIncomingFile?.isPendingTake?.(pendingRecording.result.file)
+    if (!recovery && !premium() && !await openPaywall()) return
+    if ((recovery || premium()) && !activeSongImport && !pendingRecording?.saving) {
+      if (songRecording?.closeAfterStop) {
+        songRecording.closeAfterStop = false
+        importOpener = document.activeElement
+        $('importSheet').classList.remove('hidden')
+        $('importClose').focus()
+        return
+      }
+      showImportSheet()
+      if (pendingRecording) openSongRecorder()
+    }
   } catch (error) { status('Could not open the import sheet: ' + error.message) }
 }
 function showImportSheet() {
+  importedRecord = null
   if ($('importSheet').classList.contains('hidden')) importOpener = document.activeElement
   $('importSheet').classList.remove('hidden')
   $('impProgress').classList.add('hidden')
@@ -4725,15 +5370,23 @@ function renderSongRecorder(state, message = '') {
   start.hidden = state === 'review'
   $('impRecordStop').hidden = state !== 'recording'
   $('impRecordUse').hidden = state !== 'review'
+  $('impRecordCancel').textContent = state === 'review' ? 'Discard' : 'Cancel'
+  $('impRecordCancel').disabled = state === 'finishing'
   $('impRecordSettings').hidden = !IS_IOS || state !== 'denied'
   $('impRecordStatus').textContent = message || recordingMessages[state] || ''
 }
 
 function openSongRecorder(recovered, message = 'Recording stopped. You can use what you recorded.') {
-  if (songRecording) return
+  if (songRecording || pendingRecording?.saving) return
+  const pending = pendingRecording
+  if (pending) {
+    pendingRecording = null
+    recovered = pending.result
+    message = pending.message || message
+  }
   let close
   const closed = new Promise((resolve) => { close = resolve })
-  songRecording = { close, closed, capturing: false, result: recovered }
+  songRecording = { close, closed, capturing: false, result: recovered, cover: pending?.cover, message }
   $('importTitle').textContent = 'Record'
   $('impSources').hidden = true
   $('impRecorder').hidden = false
@@ -4743,13 +5396,25 @@ function openSongRecorder(recovered, message = 'Recording stopped. You can use w
   else $('impRecordStart').focus()
 }
 
+// A closed sheet must release queued shares, but a completed take still
+// belongs to the player. Keep only the File (or native token) and choices
+// until a confirmed library save or an explicit Discard.
+let pendingRecording = null
+
 function discardNativeRecording(info) {
   if (IS_IOS && info?.token) void androidRequest('incomingDone', { token: info.token }).catch(() => {})
 }
 
-function closeSongRecorder() {
+function closeSongRecorder({ discard = false } = {}) {
   const session = songRecording
   if (!session) return
+  if (session.capturing && !discard && (session.started || session.finishing)) {
+    // Hide is also used for Escape, a swipe and pagehide. Finish the last
+    // audio chunk and let the existing Stop request release the microphone.
+    session.closeAfterStop = true
+    if (!session.finishing) void stopSongRecording()
+    return
+  }
   songRecording = null
   if (session.capturing) {
     if (IS_IOS) {
@@ -4761,7 +5426,10 @@ function closeSongRecorder() {
       muteForMicrophone(false)
     }
   }
-  discardNativeRecording(session.result?.file)
+  if (discard) discardNativeRecording(session.result?.file)
+  else if (session.result?.file) {
+    pendingRecording = { result: session.result, cover: session.cover, message: session.message }
+  }
   $('impRecorder').hidden = true
   $('impRecordingKind').hidden = true
   session.close()
@@ -4796,6 +5464,7 @@ async function startSongRecording() {
     return
   }
   if (!IS_IOS) session.browser = result
+  session.started = true
   renderSongRecorder('recording', 'Recording')
   $('impRecordStop').focus()
 }
@@ -4822,6 +5491,13 @@ async function finishSongRecording(result, reason) {
   session.browser = null
   muteForMicrophone(false)
   $('impRecordLevel').value = 0
+  if (session.closeAfterStop) {
+    if (outcome.status === 'saved') session.result = outcome
+    closeSongRecorder()
+    status(session.result ? 'Recording kept. Open Add a song to use it before leaving Keylight.'
+      : recordingMessages[outcome.status] || recordingMessages.failed)
+    return
+  }
   if (outcome.status !== 'saved') {
     renderSongRecorder(outcome.status)
     $('impRecordStart').focus()
@@ -4866,17 +5542,21 @@ async function useSongRecording(cover) {
   // Queue the recording before letting any incoming shares resume.
   const importId = IS_IOS ? incoming.importId(file) : undefined
   const job = handleImportFile(file, { importId, microphone: true, coverRecording: session.cover })
-  session.result = null
   closeSongRecorder()
-  const outcome = await job
-  if (IS_IOS && (outcome === 'saved' || outcome === 'discarded')) {
-    await incoming.acknowledge(file).catch(() => {})
-  } else if (IS_IOS && outcome === undefined) {
-    // The library could not be read or written. Keep the recording: offer it again, or release it so the host is not left "busy".
-    if (!$('importSheet').classList.contains('hidden') && !songRecording) {
-      openSongRecorder({ status: 'saved', file: info }, 'Could not save the recording. Try again.')
-      songRecording.cover = session.cover
-    } else await incoming.acknowledge(file).catch(() => {})
+  const pending = pendingRecording
+  pending.saving = true
+  let outcome
+  try { outcome = await job } catch (_e) {}
+  if (outcome === 'saved') {
+    pendingRecording = null
+    if (IS_IOS) await incoming.acknowledge(file).catch(() => {})
+  } else {
+    // Cancel stops processing. Even a failed or unconfirmed cover attempt
+    // is retryable without recording again or releasing a staged native file.
+    pending.saving = false
+    pending.message = 'Could not save the recording. Try again.'
+    if (!$('importSheet').classList.contains('hidden')) openSongRecorder()
+    else status('Recording not saved. Open Add a song to try again before leaving Keylight.')
   }
 }
 
@@ -4894,7 +5574,14 @@ function wireSongRecorder() {
     $('impRecordUse').focus()
   }
   $('impRecordSettings').onclick = () => void androidRequest('recordOpenSettings').catch(() => {})
-  $('impRecordCancel').onclick = () => { closeSongRecorder(); showImportSheet(); $('impRecord').focus() }
+  $('impRecordCancel').onclick = () => {
+    if (songRecording?.finishing) return
+    const recovery = IS_IOS && globalThis.keylightIncomingFile?.isPendingTake?.(songRecording?.result?.file)
+    closeSongRecorder({ discard: true })
+    if (recovery && !premium()) { closeImportSheet(); return }
+    showImportSheet()
+    $('impRecord').focus()
+  }
   $('impShare').onclick = () => {
     $('impSources').hidden = true
     $('impShareHelp').hidden = false
@@ -4920,6 +5607,7 @@ function wireSongRecorder() {
       if (event.kind === 'recordLevel' && songRecording?.capturing) recordingLevel(event.level, event.seconds)
       if (event.kind === 'recordInterrupted' || event.kind === 'recordAutoStopped') {
         const reason = event.kind === 'recordAutoStopped' ? 'limit' : 'interrupted'
+        if (pendingRecording && pendingRecording.result.file.token === event.result?.file?.token) return
         if (!songRecording) discardNativeRecording(event.result?.file)
         else if (songRecording.capturing && songRecording.finishing) songRecording.interruption = { result: event.result, reason }
         else if (songRecording.capturing) void finishSongRecording(event.result, reason)
@@ -4927,14 +5615,22 @@ function wireSongRecorder() {
         else if (event.result?.file?.token !== songRecording.result?.file?.token) discardNativeRecording(event.result?.file)
       }
     })
-    void globalThis.keylightIncomingFile?.recoverRecording?.then((file) => {
+    // Let the host return any unfinished take before offering a new one.
+    const recovery = globalThis.keylightIncomingFile?.recoverRecording
+    if (recovery) $('impRecord').disabled = true
+    void recovery?.then((file) => {
       if (!file) return
-      // The person already opened Record or an import is running: do not take over the sheet, and do not leave the token behind
-      // (a recording that is never acknowledged keeps the host "busy").
-      if (songRecording || activeSongImport) { discardNativeRecording(file); return }
+      if (pendingRecording || songRecording?.result?.file?.token === file.token) return
+      // The host can only record one take. If another take was already
+      // started, unblock it. A concurrent file import can keep the retry.
+      if (songRecording) { discardNativeRecording(file); return }
+      if (activeSongImport) {
+        pendingRecording = { result: { status: 'saved', file } }
+        return
+      }
       showImportSheet()
       openSongRecorder({ status: 'saved', file })
-    })
+    }).finally(() => { $('impRecord').disabled = false })
   } else {
     document.addEventListener('visibilitychange', () => {
       if (document.hidden && songRecording?.capturing && !songRecording.finishing && songRecording.browser) {
@@ -4945,44 +5641,75 @@ function wireSongRecorder() {
   }
 }
 
-const handleImportFile = serializeSongImports(importSongFile, () => status('Wait for the current song to finish importing'))
+const handleImportFile = (file, options) => enqueueImport(file, file && isLyricsFile(file)
+  ? { ...options, lyricTarget: lyricAttachment() } : options)
+const enqueueImport = serializeSongImports(importSongFile, () => status('Wait for the current song to finish importing'))
 
-async function importSongFile(file, { importId, microphone = false, coverRecording = false } = {}) {
+// A delayed read, share or storage operation must never retarget an LRC to a new song.
+function lyricAttachment() {
+  const sheet = !$('importSheet').classList.contains('hidden')
+  const result = sheet && !$('impResult').classList.contains('hidden')
+  const record = result ? importedRecord : screen === 'play' ? song : null
+  if (!record) return null
+  return { sheet, result, record, id: result ? record.id : record.importedId, fingerprint: lyricsFingerprint(record) }
+}
+
+async function importSongFile(file, { importId, microphone = false, coverRecording = false, lyricTarget } = {}) {
+  const target = isLyricsFile(file) && (lyricTarget === undefined ? lyricAttachment() : lyricTarget)
   // Returning "discarded" lets the incoming-file bridge acknowledge a dismissed shared file.
-  if (!premium() && (!await openPaywall() || !premium())) return 'discarded'
-  // a lyrics file attaches to the song that's open
+  const recovered = microphone && IS_IOS && globalThis.keylightIncomingFile?.isRecoveredTake?.(file)
+  if (!recovered && !premium() && (!await openPaywall() || !premium())) return 'discarded'
   if (isLyricsFile(file)) {
-    let lines
-    try { lines = parseLrc(await file.text()) } catch { status('Could not read these lyrics'); return 'discarded' }
-    if (!lines.length) { status('That file has no timed lyric lines ([mm:ss] stamps), so nothing was changed'); return 'discarded' }
-    const lyrics = { synced: lines }
-    // the song just added in the sheet, otherwise the song that's open
-    const sheetOpen = !$('importSheet').classList.contains('hidden') && importedRecord
-    const openSong = song
-    const targetId = sheetOpen ? importedRecord.id : openSong?.importedId
-    if (!sheetOpen && !song) { status('Open a song first, then add its .lrc lyrics'); return 'discarded' }
-    if (importId && !targetId) { status('Open a song you added before adding shared lyrics'); return 'discarded' }
-    let saved
-    if (targetId) {
-      try {
-        const rec = await getImported(targetId)
-        if (!rec) { status('Could not find the saved song for these lyrics'); return 'discarded' }
-        saved = await saveImported({ ...rec, lyricWords: null, lyrics, lyricsFromFile: true, edited: Date.now() })
-      } catch { return }
+    const refuse = (message) => { status(message); return 'discarded' }
+    if (!target) return refuse('Open a song first, then add its .lrc lyrics')
+    if (importId && !target.id) return refuse('Open a song you added before adding shared lyrics')
+    const original = () => {
+      const now = lyricAttachment()
+      return now && now.sheet === target.sheet && now.result === target.result &&
+        (target.result ? now.id === target.id : now.record === target.record) && now.fingerprint === target.fingerprint
     }
-    lyricsEditor.close()
+    const changed = 'The song or lyrics changed. Open the song and add the file again.'
+    const editing = 'Finish editing the lyrics before adding another file.'
+    if (lyricsEditor.hasUnsavedChanges) return refuse(editing)
+    let lines
     try {
-      if (sheetOpen && importedRecord === sheetOpen) {
-        importedRecord = saved
-        showImportResult(saved)
-      } else if (!sheetOpen && song === openSong) {
-        openSong.lyricWords = null
-        openSong.lyrics = lyrics
-        openSong.lyricsFromFile = true
-        applySongMedia({ ...openSong, audio: null })
-        syncLyricEditorButton()
+      checkImportSize(file)
+      lines = parseLrc(await file.text())
+    } catch { return refuse('Could not read these lyrics. Check the file size, timestamps and line lengths.') }
+    if (!lines.some(line => line.text)) return refuse('That file has no timed lyric lines ([mm:ss] stamps), so nothing was changed')
+    if (!original()) return refuse(changed)
+    if (lyricsEditor.hasUnsavedChanges) return refuse(editing)
+    const fields = { lyricWords: null, lyrics: { synced: lines }, lyricsFromFile: true }
+    let saved
+    if (target.id) {
+      let conflict = false
+      try {
+        saved = await updateStoredSong(target.id, (rec) => {
+          if (!original() || lyricsEditor.hasUnsavedChanges || lyricsFingerprint(rec) !== target.fingerprint) {
+            conflict = true
+            return null
+          }
+          return { ...rec, ...fields, edited: Date.now() }
+        })
+      } catch (error) {
+        if (error.message === LIBRARY_READ_ERROR || error.message === LIBRARY_WRITE_ERROR) return
+        return refuse('Could not find the saved song for these lyrics')
       }
-      status(`Lyrics added: ${lines.length} lines`)
+      if (conflict) return refuse(lyricsEditor.hasUnsavedChanges ? editing : changed)
+    }
+    try {
+      if (original() && !lyricsEditor.hasUnsavedChanges) {
+        if (target.result) {
+          importedRecord = saved
+          updateImportResultMeta(saved)  // leave a title or artist being typed alone
+        } else {
+          lyricsEditor.close()
+          Object.assign(target.record, fields)
+          applySongMedia({ ...target.record, audio: null })
+          syncLyricEditorButton()
+        }
+      }
+      status(lines.length === 1 ? 'One line of lyrics added' : lines.length + ' lines of lyrics added')
     } catch (error) {
       status('Could not display the lyrics: ' + error.message)
     }
@@ -4994,12 +5721,20 @@ async function importSongFile(file, { importId, microphone = false, coverRecordi
   const cancelButton = $('impCancel')
   let saved, token = null, keepStaged = false
   try {
+    // A failed read protects the library from all writes. Recheck it before
+    // reprocessing a take that only exists in this session.
+    if (microphone && libraryReadFailed) {
+      await loadImportedLibrary()
+      if (libraryReadFailed) throw new Error(LIBRARY_READ_ERROR)
+    }
     if (importId && await getImported(importId)) return 'saved'
+    // A queued share may start immediately after a failed recording save.
+    if (!microphone && songRecording?.result) closeSongRecorder()
     showImportSheet()
     importedRecord = null
     const isNotation = /\.(mid|midi|kar|xml|musicxml|mxl)$/i.test(file.name || '')
     await desktopCoverChecked
-    const coverWanted = isAudioFile(file) && (!microphone || coverRecording)
+    const coverWanted = isAudioFile(file) && (!microphone || coverRecording) && (!IS_IOS || globalThis.__keylightCoverModels !== false)
     token = coverWanted ? (IS_IOS ? globalThis.keylightIncomingFile?.token?.(file) : desktopCoverReady ? desktopCover.stage(file) : null) : null
     const makingCover = !!token && coverWanted
     job.canCancel = IS_IOS || !!importId || makingCover
@@ -5031,7 +5766,7 @@ async function importSongFile(file, { importId, microphone = false, coverRecordi
     cancelButton.hidden = true
     saved = await saveImported(importId ? { ...imported, id: importId } : imported)
     importedRecord = saved
-    console.log(`IMPORT ${imported.source} "${imported.title}" notes=${imported.notes.length} tempo=${imported.tempo} cover=${!!imported.cover} lyrics=${imported.lyrics ? (imported.lyrics.synced ? 'synced' : 'plain') : 'none'} in ${((performance.now() - t0) / 1000).toFixed(1)}s`)
+    console.log(`IMPORT ${imported.source} notes=${imported.notes.length} tempo=${imported.tempo} pianoCover=${!!imported.coverRaw} artwork=${!!imported.cover} lyrics=${imported.lyrics ? (imported.lyrics.synced ? 'synced' : 'plain') : 'none'} in ${((performance.now() - t0) / 1000).toFixed(1)}s`)
     const refresh = loadImportedLibrary()
     if (importId) void refresh.catch((error) => console.log('IMPORT library refresh failed: ' + error.message))
     else await refresh
@@ -5052,7 +5787,12 @@ async function importSongFile(file, { importId, microphone = false, coverRecordi
     $('impProgress').classList.add('hidden')
     $('impSources').hidden = false
     if (saved) return 'saved'
-    if (e.message === LIBRARY_READ_ERROR || e.message === LIBRARY_WRITE_ERROR) return
+    if (e.message === LIBRARY_READ_ERROR || e.message === LIBRARY_WRITE_ERROR) {
+      if (microphone) status(e.message === LIBRARY_READ_ERROR
+        ? 'Could not open your songs. Keep Keylight open and try the recording again.'
+        : 'Recording not saved. Keep Keylight open while you free up space and try again.')
+      return
+    }
     if (e.name !== 'CoverTimeoutError') status(e.name === 'CoverBusyError' ? e.message : 'Could not add that song: ' + e.message)
     return 'discarded'
   } finally {
@@ -5077,11 +5817,22 @@ function showImportResult(rec, notice) {
 }
 
 function updateImportResultMeta(rec) {
+  const parts = rec.coverRaw ? '' : partsSummary(rec)
+  $('impPartsRow').hidden = !parts
+  $('impPartsNow').textContent = parts
   $('impDifficulty').value = rec.coverArrangement?.difficulty || 'easy'
   $('impCover').innerHTML = itemCover({ ...rec, imported: true, cover: rec.cover }, { photo: true })
   const secs = Math.round(rec.duration || 0), mins = Math.floor(secs / 60) + ':' + String(secs % 60).padStart(2, '0')
-  const lyr = rec.lyrics ? (rec.lyrics.synced ? 'synced lyrics' : 'lyrics (not timed)') : 'no lyrics found'
-  $('impMeta').innerHTML = `${rec.notes.length} notes${dot()}${mins}${dot()}${Math.round(rec.tempo)} bpm<br>${rec.cover ? 'Cover found' : 'No cover found'}${dot()}${lyr}${rec.source === 'audio' ? '<br>The recording plays along while you play.' : ''}`
+  // A piano cover can succeed with no artwork or online lookup.
+  const media = []
+  if (rec.coverRaw) media.push('Piano cover')
+  if (rec.cover) media.push('artwork')
+  if (rec.lyrics) media.push(rec.lyrics.synced ? 'synced lyrics' : 'lyrics (not timed)')
+  const count = rec.notes.length
+  const lines = [`${count} ${count === 1 ? 'note' : 'notes'}${dot()}${mins}${dot()}${Math.round(rec.tempo)} bpm`]
+  if (media.length) lines.push(media.join(dot()))
+  if (rec.source === 'audio') lines.push('The recording plays along while you play.')
+  $('impMeta').innerHTML = lines.join('<br>')
 }
 
 function renameImported(difficulty) {
@@ -5093,10 +5844,11 @@ function renameImported(difficulty) {
     const rec = importedRecord
     if (rec?.id !== id) return false
     try {
-      const next = HAS_COVERS && rec.coverRaw && typeof difficulty === 'string' ? rearrangeCover(rec, difficulty, coverKeyRange()) : rec
-      if (next === rec && title === rec.title && artist === rec.artist) return true
-      const saved = await saveImported({ ...next, title, artist })
-      if (importedRecord === rec) {
+      const saved = await updateStoredSong(id, (stored) => {
+        const next = HAS_COVERS && stored.coverRaw && typeof difficulty === 'string' ? rearrangeCover(stored, difficulty, coverKeyRange()) : stored
+        return next === stored && title === stored.title && artist === stored.artist ? null : { ...next, title, artist }
+      })
+      if (importedRecord?.id === id) {
         importedRecord = saved
         updateImportResultMeta(saved)
       }
@@ -5367,7 +6119,7 @@ function resetBand(pos) {
 const midiLights = createMidiLights()
 let midiLightBusy = false            // a Test lights run or a wizard probe is using the output: the live lights wait
 let midiLightWake = null
-function midiLightOutputs() { return midi ? [...midi.outputs.values()].filter((p) => p && p.state !== 'disconnected') : [] }
+function midiLightOutputs() { return midi ? [...midi.outputs.values()].filter((p) => p && p.state !== 'disconnected' && !airwavePort(p)) : [] }
 // "Same as keyboard": the keyboard's light output, or else the output that has the keyboard's own name
 function midiLightKeyboardOutput() {
   if (midiOutput) return midiOutput
@@ -5379,7 +6131,9 @@ function midiLightKeyboardOutput() {
 // bound right now, every key-light keyboard, and every port with a BLOCKS link
 function ownedMidiLightPorts() {
   const list = [midiOutput, midiOutput2, ...portsBehind(midiOutput), ...portsBehind(midiOutput2), ...blockLinks.keys()]
-  if (midiOpening) list.push(midiOpening.output, midiOpening.output2, ...portsBehind(midiOpening.output), ...portsBehind(midiOpening.output2))
+  for (const p of [midiOpening, midiOpenFailure, midiOutputFailure]) {
+    if (p) list.push(p.output, p.output2, ...portsBehind(p.output), ...portsBehind(p.output2))
+  }
   for (const p of midiLightOutputs()) if (isPartyOut(p)) list.push(p)
   // the light service holds a ROLI board: no other sender may share its port, chosen by hand or probed
   if (daemonOwnsKeyboard() || daemon?.ready) for (const p of midiLightOutputs()) if (KB_PORT.test(portLabel(p)) || KB_MAKER.test(portLabel(p))) list.push(p)
@@ -5793,7 +6547,7 @@ const partyLevel = (e) => !e ? 0 : e.dim ? e.brightness ?? 0.22 : 1
 function partyPreviewBrightness(n, snap, countIn) {
   if (snap.waiting) return 0.04
   if (!Number.isFinite(n.start) || !Number.isFinite(snap.position) || !Number.isFinite(snap.rate) || snap.rate <= 0) return undefined
-  const seconds = countIn + Math.max(0, n.start - snap.position) / snap.rate
+  const seconds = countIn + timeUntil(n, snap) / snap.rate
   return seconds <= 0.5 ? 0.22 : seconds <= 1.2 ? 0.09 : 0.04
 }
 // The same key twice in a row must blink, or two notes look like one long one: just before the second is due the key drops to its
@@ -5838,7 +6592,7 @@ function partyTargetBase(snap, direct) {
       put(n.pitch, n.hand, countIn > 0, rgb(n), countIn > 0 ? partyPreviewBrightness(n, snap, countIn) : undefined)
     }
     for (const n of snap.upcomingNotes) {
-      if (waiting?.has(n) || done(n)) continue
+      if (waiting?.has(n) || (!(n.start <= snap.position) && done(n))) continue   // behind the playhead: the loop's next round, where it is asked for again
       put(n.pitch, n.hand, true, rgb(n), direct ? partyPreviewBrightness(n, snap, countIn) : undefined)
     }
     if (snap.waiting) for (const n of snap.waitNotes || []) if (snap.needPitches.has(n.pitch)) put(n.pitch, n.hand, false, rgb(n))
@@ -6517,7 +7271,9 @@ function waitPillTop() {
   return (pillTop.v = Math.max(0, bar.getBoundingClientRect().bottom - pad - canvas.getBoundingClientRect().top + 8))
 }
 function waitArmed() {
-  return !!(player && song && !freeplay && screen === 'play' && player.armed && $('results').classList.contains('hidden') && !$('app').inert && !tourIsOpen() && !setup.open && !handGuideRun && !document.querySelector('dialog[open]'))
+  return !!(player && song && !freeplay && screen === 'play' && player.armed && $('results').classList.contains('hidden') &&
+    !$('app').inert && !tourIsOpen() && !setup.open && !handGuideRun && !document.querySelector('dialog[open]') &&
+    !loopPanel?.modal() && !playerHud?.menuOpen() && !viewMenuOpen() && $('importSheet').classList.contains('hidden'))
 }
 
 function setMode(mode, { guide = true } = {}) {
@@ -6525,13 +7281,14 @@ function setMode(mode, { guide = true } = {}) {
   player.setMode(mode)
   stopBacking()
   if (mode === 'PRACTISE') player.setAdvancement(settings.waitMode || 'pauseAndSnap')
-  status(mode === 'WATCH' ? 'Watch. Listen and follow the keys.' : mode === 'PRACTISE' ? 'Wait mode. The song waits for you on every note.' : 'Play. Keep up with the song. Every note is scored.')
+  if (mode === 'PRACTISE') status('Wait mode. The song waits for you on every note.', null, 'wait')
+  else status(mode === 'WATCH' ? 'Watch. Listen and follow the keys.' : 'Play. Keep up with the song. Every note is scored.')
   if (mode === 'WATCH' && handGuideRun && handGuideRun.kind === 'song') endHandGuide('cancel')
   else if (mode === 'PRACTISE' && handGuideRun && handGuideRun.kind === 'song') handGuideRun.then = null   // Wait stays armed after it
   else if (guide && mode === 'PRACTISE' && player.armed) maybeGuideHands()   // armed Wait mode: the first key would start it
   syncHudButtons()
 }
-// Speed track: Wait (practise, waits for you) · 0.5x · 0.75x · Full speed.
+// Speed track: Wait for me (practise) · 50% · 75% · 100%.
 function setSpeed(value) {
   if (!player) return
   if (value === 'wait') {
@@ -6541,8 +7298,16 @@ function setSpeed(value) {
     if (player.mode === 'PRACTISE') setMode('PLAY')
     player.setRate(settings.rate)
     syncBacking()
-    status(settings.rate === 1 ? 'Full speed' : `${settings.rate}x speed`)
+    status(settings.rate === 1 ? 'Full speed' : `${rateText(settings.rate)} speed`, null, 'speed')
   }
+  syncHudButtons()
+}
+// The Loop & speed panel's 5% steps: the mode stays (Wait mode keeps waiting, only the music between the waits changes speed).
+function setFineSpeed(rate) {
+  if (!player) return
+  settings.rate = rate; saveSettings()
+  player.setRate(rate)
+  syncBacking()
   syncHudButtons()
 }
 function toggleWatch() {
@@ -6694,18 +7459,50 @@ function retryRecentBlock() {
   if (screen !== 'play' || freeplay) return 'Not available here'
   if (gameMeta || exerciseMeta || courseExerciseRun || practiceRun || courseExamRun()) return 'Not available in games, exams and exercises'
   if (guided.running()) return 'Not available during guided practice'
-  if (handGuideRun || tourIsOpen() || setup.open || $('app').inert || viewMenuOpen() || document.querySelector('dialog[open], #tvCalib:not(.hidden), #speedTrack.open, #importSheet:not(.hidden)')) return 'Close what is open first'
+  if (handGuideRun || tourIsOpen() || setup.open || $('app').inert || viewMenuOpen() || document.querySelector('dialog[open], #tvCalib:not(.hidden), #speedTrack.open, #loopPanel.is-sheet:not([hidden]), #importSheet:not(.hidden)')) return 'Close what is open first'
   if (!$('results').classList.contains('hidden')) return 'Close the results first'
   if (rollEditor.isOpen() || lyricsEditor.isOpen()) return 'Not available while editing'
   if (player.finished) return 'The song has finished. Press Restart'
   return player.end > (player.sectionStart || 0) ? '' : 'Not enough song to loop'
 }
+// The Loop & speed panel is there whenever a song is played freely, also while a menu lies over it (unlike Retry, it stays open)
+function loopPanelBlock() {
+  if (!player || !song || screen !== 'play' || freeplay) return 'No song is playing'
+  if (gameMeta || exerciseMeta || courseExerciseRun || practiceRun || courseExamRun()) return 'Not available in games, exams and exercises'
+  if (guided.running()) return 'Not available during guided practice'
+  if (document.body.classList.contains('tv-on')) return 'The TV remote has its own Loop and speed'
+  return rollEditor.isOpen() || lyricsEditor.isOpen() ? 'Not available while editing' : ''
+}
+// A loop set by hand (null: none). A song playing past the new end goes back to the loop's start by itself (player.tick).
+function commitLoop(loop) {
+  if (!player || !song) return
+  player.setLoop(loop ? loop.a : null, loop ? loop.b : null, !!loop)
+  syncBacking()
+  syncHudButtons()
+}
+// "Loop bars 7 to 8 at 80%" in the sheet: from the loop's start, in the mode that is on, and playing.
+function playLoop(loop) {
+  if (!player || !song) return
+  cancelSongGuide()
+  player.seek(loop.a)
+  syncBacking()
+  if (!player.active) togglePlay(); else syncHudButtons()
+}
+// The notes missed in each bar, for the dots in the sheet: this run once it says something, else the last finished run of this song.
+function missedBars(spans) {
+  if (!player?.score || !song) return null
+  const now = resultBars(player.score, song, { from: player.sectionStart || 0, end: player.end }, player.mode === 'PRACTISE')
+  const r = now.judged >= ENOUGH || lastBars?.key !== runKey() ? now : lastBars.r
+  return r.judged ? missedIn(spans, r.cells) : null
+}
+const runKey = () => JSON.stringify([song.importedId || song.file || song.title, song.partRoles,
+  song.coverArrangement, player.handFilter, player.mode, player.sectionStart, player.end, player.windowKeys, player.windowAt(0)])
 function syncRetryButton() {
   const retry = $('btnRetryRecent')
   const why = retryRecentBlock()
   retry.disabled = !!why
   retry.classList.toggle('hidden', freeplay)
-  retry.title = why || 'Repeat up to 8 seconds around this note (L). Choose Loop to stop.'
+  retry.title = why || 'Repeat up to 8 seconds around this note (L). To stop, choose Loop off in Loop and speed.'
 }
 function retryRecent() {
   if (retryRecentBlock()) return false
@@ -6717,7 +7514,7 @@ function retryRecent() {
   syncBacking()
   if (playerHud) playerHud.closeMore()
   syncHudButtons()
-  status('Looping ' + clock(span.a) + ' to ' + clock(span.b) + '. Tap Loop to stop.')
+  status('Looping ' + clock(span.a) + ' to ' + clock(span.b) + '. Loop off is in Loop and speed.')
   return true
 }
 // the L key, in the player only: not while typing, held down, or with a modifier (true: it was Retry's key and was used)
@@ -6816,21 +7613,31 @@ function syncHudButtons() {
   if ($('voiceCount')) $('voiceCount').textContent = String(activeVoiceCount())
   syncLyricEditorButton()
   setToggle('btnMetro', settings.metronome)
+  setLbl('lblMetro', settings.metronome ? 'On' : 'Off')
+  $('btnMetro').setAttribute('aria-label', settings.metronome ? 'Metronome on' : 'Metronome off')
   setToggle('btnSheet', settings.sheet || settings.view === 'SHEET')
-  setLbl('lblLabels', settings.labels === 'names' ? 'Names' : settings.labels === 'fingers' ? 'Fingers' : 'Labels')
+  const labelMode = settings.labels === 'names' ? 'Names' : settings.labels === 'fingers' ? 'Fingers' : 'Off'
+  setLbl('lblLabels', labelMode)
+  $('btnLabels').setAttribute('aria-label', 'Note labels ' + labelMode.toLowerCase())
   setToggle('btnLabels', settings.labels !== 'off')
   // the hand actually in use: a lesson, a game or a song without that part plays both
   const hands = player ? player.handFilter : settings.hands
   setLbl('lblHands', hands === 'both' ? 'Both' : hands === 'left' ? 'Left' : 'Right')
+  setLbl('lblHandsWord', hands === 'both' ? ' hands' : ' hand')
   setToggle('btnHands', hands !== 'both')
+  $('btnHands').dataset.hand = hands
+  $('btnHands').setAttribute('aria-label', hands === 'both' ? 'Both hands' : hands === 'left' ? 'Left hand only' : 'Right hand only')
   syncPlayHint()
-  setLbl('lblView', (VIEW_INFO[settings.view] || VIEW_INFO.CASCADE).name)
+  const viewLabel = (VIEW_INFO[settings.view] || VIEW_INFO.CASCADE).name
+  setLbl('lblView', viewLabel)
+  $('btnView').setAttribute('aria-label', 'Note view ' + viewLabel)
   syncViewMenu()
   setToggle('btnLoop', !!(player && player.loop.on))
+  loopPanel?.sync()
   if (document.body.classList.contains('hud-more')) syncRetryButton()
   setToggle('btnWatch', !!(player && player.mode === 'WATCH'))
   setPlayIcon(!!(player && player.active))
-  // speed track thumb
+  // the speeds
   const sel = player && player.mode === 'PRACTISE' ? 'wait' : String(player ? player.rate : settings.rate)
   let onBtn = null
   for (const b of document.querySelectorAll('#speedTrack button')) {
@@ -6839,14 +7646,8 @@ function syncHudButtons() {
     if (on) onBtn = b
   }
   $('speedTrack').dataset.rate = speedChipLabel(sel === 'wait' ? 1 : (player ? player.rate : settings.rate))   // the compact chip shows this when no button is selected (a custom rate)
-  const thumb = $('speedThumb')
-  if (thumb) thumb.hidden = !onBtn
   $('customSpeed').hidden = !!onBtn
   $('customSpeed').textContent = onBtn ? '' : Math.round((player ? player.rate : settings.rate) * 100) + '% speed'
-  if (thumb && onBtn && onBtn.offsetWidth) {
-    thumb.style.left = (onBtn.offsetLeft - 6) + 'px'
-    thumb.style.width = onBtn.offsetWidth + 'px'
-  }
   $('selCountIn').value = String(settings.countIn)
   if ($('waitMode')) $('waitMode').value = settings.waitMode || 'pauseAndSnap'
   if ($('backingState') && backingName) $('backingState').textContent = backingName
@@ -7161,7 +7962,7 @@ function tvPageChanged() {
     tvStopPreview()
     if (tvCal) tvCalClose()
   }
-  // the player is held in landscape, but the remote layout may turn to portrait (ios-orientation.js)
+  // The remote layout does not request the player's initial landscape preference (ios-orientation.js).
   const remote = tvLayoutOn()
   if (remote) lyricsEditor.close()
   syncLyricEditorButton()
@@ -7179,6 +7980,7 @@ function tvSyncLayout() {
   document.body.classList.toggle('tv-notes', remote && !!settings.tvPhoneNotes)
   $('tvChip').classList.toggle('hidden', !remote)
   $('tvUnlock').classList.toggle('hidden', tvAllowed() || !tvLink.isConnected())
+  if (typeof loopPanel !== 'undefined') loopPanel?.sync()
   tvShowStage()
   tvSyncRemote()
 }
@@ -7504,7 +8306,7 @@ function onFinish(summary) {
   }
   if (gameMeta && !practise) {
     // a level is passed at its own speed or faster, and a failed one shows no stars
-    const slow = !!player && player.rate < (gameMeta.rate || 1) - 1e-3
+    const slow = !!player && Math.min(player.rate, player.minRate ?? Infinity) < (gameMeta.rate || 1) - 1e-3
     const passed = !slow && summary.overallAccuracy >= gameMeta.threshold
     if (!passed) summary.starRating = 0
     summary.firstThree = starsShown(summary.starRating) >= 3 && starsShown(gameBest(gameMeta.id)) < 3
@@ -7526,7 +8328,7 @@ function onFinish(summary) {
       markCalm(r.passed)
     }
   }
-  const file = song?.file && !player?.arrangementChangedMidRun ? coverScoreFile(song.file, song.coverRaw ? song.coverArrangement : null) : ''
+  const file = song?.file && !player?.arrangementChangedMidRun ? coverScoreFile(song.file, song.coverRaw ? song.coverArrangement : null) + partsSuffix(song.partRoles) : ''
   // The context this run was played in: hand, whole song or a part, your keys, mode and speed. Only a whole-song, both-hands,
   // full-speed run can set the song's main best (library stars, best accuracy); every other run is kept and compared by itself.
   const scored = !!file && !gameMeta && !lessonMeta && !exerciseMeta
@@ -7612,10 +8414,17 @@ function updateGoal() {
   $('goalTotal').textContent = g.goal
   $('goalNote').textContent = g.done ? 'Goal reached' : g.mins ? g.left + ' min to go' : 'today’s goal'
   ring.classList.toggle('done', g.done)
-  // Studio Home hides the streak tile and shows the streak only in the ring's line, so the ring's name carries it
-  const streakN = Number($('streakChip')?.textContent) || 0
-  const streakWords = STUDIO ? (streakN >= 1 ? streakN + (streakN === 1 ? ' day' : ' days') + ' in a row. ' : 'Start a streak. ') : ''
-  ring.setAttribute('aria-label', streakWords + 'Daily goal: ' + g.mins + ' of ' + g.goal + ' minutes' + (g.done ? ', reached' : '') + '. Change it in Settings.')
+  // Keep the entire visible label for voice control, including the streak
+  // in Studio and the remaining minutes on the classic Home screen.
+  const minutes = g.mins + ' of ' + g.goal + ' min'
+  let visible = minutes + ' ' + $('goalNote').textContent
+  if (STUDIO) {
+    const streak = Number($('streakChip').textContent) || 0
+    visible = (streak ? streak + (streak === 1 ? ' day' : ' days') + ' in a row' : 'Start a streak') + dot() + minutes
+    $('todayLine').textContent = visible
+    if (g.done) visible += '. Goal reached'
+  }
+  ring.setAttribute('aria-label', visible + '. Change daily goal in Settings.')
   const arc = $('goalArc')
   const target = (g.frac * 100).toFixed(1) + ' 100'
   const calm = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -7674,15 +8483,19 @@ function refreshProgressUI() {
 }
 
 /* ============================== results ============================== */
-// The results are a modal dialog (role="dialog" on #results): while they are open the
-// app behind is inert, the way on has focus, Enter or Space presses it and Escape
-// closes them (the keydown handler).
+// Results are modal. Start at the score if the main action is below the fold.
+const resultBody = $('results').querySelector('.results-inner')
+const resultActions = resultBody.querySelector('.results-actions')
 let resultsPrimary = null
 let resultsReturnFocus = null
 function openResults(primary) {
   resultsPrimary = primary
-  for (const b of [$('resAgain'), $('resNext'), $('resPractice')]) { b.classList.toggle('primary', b === primary); b.classList.toggle('ghost', b !== primary) }
-  if (STUDIO) {
+  loopPanel?.close(false)      // its dots are of the run before, and a sheet would lie under the results
+  for (const b of [$('resAgain'), $('resNext'), $('resPractice'), $('resTimingGo')]) { b.classList.toggle('primary', b === primary); b.classList.toggle('ghost', b !== primary) }
+  if ($('results').classList.contains('by-bar')) {
+    // Play again and Next song beside each other; Watch and Practice are behind Details (player.css)
+    for (const b of [$('resPractice'), $('resWatch'), $('resAgain'), $('resNext')]) b.classList.remove('res-spare')
+  } else if (STUDIO) {
     // one ivory primary and at most two quiet buttons in one row beside it: Practice and Watch first, then Play again or Next song.
     // The desktop window has the room for a third, so Play again is never hidden there.
     // In a course item the way back to the lesson or exam (resNext) stays, ahead of Watch.
@@ -7697,12 +8510,21 @@ function openResults(primary) {
   }
   if ($('results').classList.contains('hidden')) resultsReturnFocus = document.activeElement
   $('results').classList.remove('hidden')
+  // The columns need the actual chart width. Draw before measuring the
+  // available space so a delayed first draw cannot push the score offscreen.
+  if ($('results').classList.contains('by-bar')) barChart.show(lastBars.r)
   $('status')?.classList.remove('show'); clearTimeout(toastTimer)
   $('app').inert = true
-  primary.focus({ preventScroll: true })
+  resultBody.scrollTop = 0
+  fitResults()
+  resultViewport = resultSize()
+  const heading = $('results').classList.contains('by-bar') ? $('rbTitle') : $('resHead')
+  const initial = primary.offsetHeight && !resultScrollBy(primary) ? primary : heading
+  initial.focus({ preventScroll: true })
 }
 
-const speedName = (rate) => (rate >= 0.999 ? 'full speed' : Math.round(rate * 100) + '% speed')
+const lowerFirst = (t) => t.charAt(0).toLowerCase() + t.slice(1)
+const speedName = (rate) => (rate >= 0.999 && rate < 1.005 ? 'full speed' : Math.round(rate * 100) + '% speed')
 // Where the results lead on: the next step or lesson in a lesson, the next level in a
 // game, otherwise the next song in the library. primary: it is the way forward.
 function resultsNext(s) {
@@ -7723,6 +8545,111 @@ function resultsNext(s) {
   }
   const idx = song && !exerciseMeta ? LIBRARY.findIndex((l) => l.file === song.file) : -1
   return idx >= 0 && idx < LIBRARY.length - 1 ? { label: 'Next song', go: () => openLibrary(LIBRARY[idx + 1].file), primary: STUDIO && !s.watched && starsShown(s.starRating) >= 2 } : null
+}
+
+// A song's results by bar: which bars need work, a chart of all of them, your timing for each hand, and one button that loops the weak
+// ones (result-bars.js, timing-coach.js). Lessons, courses, exercises and games decide themselves what comes next and keep their own
+// screen. After a Wait run the notes that needed help count, since there is no timing.
+let weakPick = null            // { a, b, rate (null: as it is) } behind the button
+let barChart = null
+let lastBars = null            // { key, r }: the last finished run of a song in this sitting, for the dots in the loop sheet
+function syncResultBars(s) {
+  weakPick = null
+  const plain = !!s && lastMode !== 'WATCH' && !!player && !!song && !lessonMeta && !courseRun && !loopPanelBlock()
+  const wait = lastMode === 'PRACTISE'
+  $('results').classList.toggle('by-bar', plain)
+  $('results').setAttribute('aria-labelledby', plain ? 'rbTitle' : 'resKicker resHead')
+  $('results').setAttribute('aria-describedby', plain ? 'resLead rbHead resTiming' : 'resAcc')
+  $('resTimingGo').classList.add('hidden')
+  barChart ||= createBarChart($('resBars'), fitResults)
+  const drill = document.querySelector('#results .guided-weak')      // guided.js may have put its drill of the weakest bar there
+  // here Details opens under its own button; the ring layout keeps the button below what it opens
+  if (plain) $('resAcc').before($('resDetails')); else $('resHands').after($('resDetails'))
+  if (!plain) { barChart.show(null); return false }
+  const r = resultBars(player.score, song, { from: player.sectionStart || 0, end: player.end }, wait)
+  lastBars = { key: runKey(), r }
+  $('rbTitle').textContent = song.title || 'Your song'
+  const t = wait ? null : timingOf(player.score)
+  $('resTiming').textContent = timingText(t)
+  $('resTiming').classList.toggle('hidden', !t)
+  showHands($('rbScale'), t)
+  $('rbTiming').classList.toggle('hidden', !t)
+  drill?.classList.add('hidden')                                    // the bars named here are the only ones offered
+  if (!r.weak) return false
+  const [x, y] = r.weak, rate = wait ? null : coachRate(player.rate, !!song.audio)
+  weakPick = { a: r.cells[x].a, b: r.cells[y].b, rate }
+  $('resTimingGo').textContent = 'Loop ' + spanName(r) + (rate == null ? '' : ' at ' + rateText(rate))
+  $('resTimingGo').classList.remove('hidden')
+  return true
+}
+// Use layout offsets so the entrance animation does not affect focus. The
+// fixed close button has no offset parent. Leave room for a 4px focus ring.
+let resultFooterHeight = 0
+function resultScrollBy(el) {
+  if (!el?.offsetParent || !resultBody.contains(el)) return 0
+  let top = -resultBody.scrollTop
+  for (let box = el; box && box !== resultBody; box = box.offsetParent) top += box.offsetTop
+  const end = resultBody.clientHeight - (resultActions.contains(el) ? 0 : resultFooterHeight)
+  if (top < 4) return top - 4
+  return Math.max(0, top + el.offsetHeight + 4 - end)
+}
+function revealResult(el) {
+  const by = resultScrollBy(el)
+  if (by) resultBody.scrollTop += by
+}
+resultBody.addEventListener('focusin', e => revealResult(e.target))
+
+// The decorative keys give way to the score on short screens. Account for
+// the actual height of the footer, including when its controls wrap.
+function fitResults() {
+  const host = $('results')
+  if (host.classList.contains('hidden')) return
+  const rail = parseFloat(getComputedStyle(host).getPropertyValue('--res-rail-h')) || 48
+  const full = resultBody.scrollHeight > resultBody.clientHeight + 1 ||
+    resultBody.offsetTop + resultBody.offsetHeight > host.clientHeight - rail
+  host.classList.toggle('rb-full', full)
+  resultFooterHeight = getComputedStyle(resultActions).position === 'sticky' ? resultActions.offsetHeight : 0
+  resultBody.style.scrollPaddingBottom = resultFooterHeight ? resultFooterHeight + 'px' : ''
+}
+
+// A hidden chart receives no width changes. Also handle rotation, a moving
+// safe area and text scaling. Only move focus into view after a real resize,
+// never while someone is reading or expanding Details.
+let resultsFitFrame = 0
+let resultViewport = ''
+function resultSize() {
+  // Text and safe-area changes can finish reflowing after the viewport event.
+  return [innerWidth, innerHeight, resultBody.clientWidth, resultBody.clientHeight, resultBody.scrollHeight].join('/')
+}
+function queueResultsFit() {
+  if ($('results').classList.contains('hidden') || resultsFitFrame) return
+  resultsFitFrame = requestAnimationFrame(() => {
+    resultsFitFrame = 0
+    if ($('results').classList.contains('hidden')) return
+    fitResults()
+    const size = resultSize()
+    if (size !== resultViewport) revealResult(document.activeElement)
+    resultViewport = size
+  })
+}
+window.addEventListener('resize', queueResultsFit)
+window.visualViewport?.addEventListener('resize', queueResultsFit)
+if (typeof ResizeObserver === 'function') {
+  const observer = new ResizeObserver(queueResultsFit)
+  for (const el of [$('results'), resultBody, $('rbTitle'), $('rbPanels'), $('resHead'), $('resLead')]) observer.observe(el)
+}
+function practiceWeakSpan() {
+  const pick = weakPick
+  if (!pick || !player || !song) return
+  const mode = lastMode === 'PRACTISE' ? 'PRACTISE' : 'PLAY'
+  hideResults()
+  if (player.mode !== mode) setMode(mode, { guide: false })
+  player.restart(false)
+  if (pick.rate != null) player.setRate(pick.rate)    // for this loop: your own speed setting stays, and the next song opens at it
+  player.seek(pick.a)          // before the loop is set: a jump past its end would go round first
+  commitLoop({ a: pick.a, b: pick.b })
+  playFresh()
+  status('Looping ' + clock(pick.a) + ' to ' + clock(pick.b) + (pick.rate == null ? '' : ' at ' + rateText(pick.rate)) + '. Loop off is in Loop and speed.')
 }
 
 function showResults(s) {
@@ -7752,6 +8679,7 @@ function showResults(s) {
     watchBtn.classList.add('hidden')
     $('resAcc').textContent = 'Wait mode waits for you on every note. The other speeds keep time and score you.'
     $('resLead').textContent = ''
+    syncResultBars(null)
     $('celebrate').replaceChildren()
     openResults(courseRun?.item.params.watchFirst ? practiceBtn : primary)
     return
@@ -7766,6 +8694,7 @@ function showResults(s) {
     ? (game.passed ? 'Level passed!' : game.slow ? 'Pass it at ' + speedName(game.rate || 1) : STUDIO ? 'So close, try again' : 'So close. Try again.')
     : s.starRating >= 4 ? 'Beautiful!' : s.starRating >= 2 ? 'Nicely done' : 'Keep going'
   const earnedStars = starsShown(s.starRating)
+  $('resStars').setAttribute('role', 'img'); $('resStars').setAttribute('aria-label', starsOffer(s.starRating))
   $('resStars').innerHTML = Array.from({ length: STAR_SLOTS }, (_, i) => STUDIO
     ? `<span class="rstar ${i < earnedStars ? 'on' : ''}" style="--d:${i * 120}ms"><svg><use href="#i-star"/></svg></span>`
     : `<span class="rstar ${i < earnedStars ? 'on' : ''}" style="animation-delay:${(0.25 + i * 0.14).toFixed(2)}s"><svg><use href="#i-star"/></svg></span>`).join('')
@@ -7817,6 +8746,8 @@ function showResults(s) {
   const hands = resultHands(player?.score, lastMode)
   const hAcc = (h) => { const n = h.hit + h.miss; return n ? Math.round((100 * h.hit) / n) : 0 }
   $('resHands').innerHTML = `<span class="lh">Left hand</span> ${hands.left.hit + hands.left.miss ? hAcc(hands.left) + '%' : 'N/A'}${dot().trim() === ',' ? ', ' : ' &nbsp;·&nbsp; '}<span class="rh">Right hand</span> ${hands.right.hit + hands.right.miss ? hAcc(hands.right) + '%' : 'N/A'}`
+  const loopWeak = syncResultBars(s), byBar = $('results').classList.contains('by-bar')
+  if (byBar && lastMode !== 'WATCH') $('resAgain').textContent = 'Play again'
   // mode-specific next steps
   watchBtn.classList.toggle('hidden', lastMode === 'WATCH')
   watchBtn.textContent = STUDIO ? 'Watch' : 'Watch again'
@@ -7837,7 +8768,8 @@ function showResults(s) {
   const caption = game ? `Pass mark ${Math.round(game.threshold * 100)}%`
     : practise ? 'Right first time'
     : bestCaption(bi, s.bestMain !== false)
-  $('resLead').textContent = STUDIO ? caption : lead
+  // by bar there is no ring to hold the count, so the line carries it: "55 of 64 notes, up from 71%"
+  $('resLead').textContent = byBar ? (practise ? `${firstTime} of ${s.totalNotes} notes right first time` : `${s.totalNotesHit} of ${s.totalNotes} notes, ${lowerFirst(caption)}`) : STUDIO ? caption : lead
   // the stats shown by default are Perfect, Missed and Best streak; the rest sits behind Details. N/A hands are left out.
   if (STUDIO) {
     const hs = [['Left hand', hands.left], ['Right hand', hands.right]].filter(([, h]) => h.hit + h.miss)
@@ -7846,7 +8778,7 @@ function showResults(s) {
   } else $('resHands').classList.remove('hidden')
   $('results').classList.remove('show-details'); $('resDetails').setAttribute('aria-expanded', 'false')
   burstStars(s)
-  openResults(primary)
+  openResults(loopWeak ? $('resTimingGo') : primary)
   if (STUDIO) {
     // one choreography, 1.0s at most: stars, ring, count-up and (on a new best or the first three stars) a keyboard sweep, run together
     $('results').classList.toggle('tone-warm', earnedStars >= 2)   // the field warms to amber (600ms) once the stars land
@@ -7868,13 +8800,26 @@ $('results').addEventListener('pointerdown', (e) => { if (resultsRun && !(e.targ
 // Space or Enter while the choreography plays skips it instead of pressing the focused button; the "Skip animation" button is the VoiceOver way
 let resultsKeySkipped = false
 $('results').addEventListener('keydown', (e) => {
+  if (e.key === ' ' && e.shiftKey) return
   if ((e.key !== ' ' && e.key !== 'Enter') || !resultsRun || resultsRun.finished) return
   e.preventDefault(); e.stopPropagation(); resultsKeySkipped = true
   resultsRun.skip()
 }, true)
 $('results').addEventListener('keyup', (e) => { if (resultsKeySkipped && (e.key === ' ' || e.key === 'Enter')) { resultsKeySkipped = false; e.preventDefault(); e.stopPropagation() } }, true)
 $('resSkipBtn').onclick = () => resultsRun?.skip()
-$('resDetails').onclick = () => { const on = $('results').classList.toggle('show-details'); $('resDetails').setAttribute('aria-expanded', String(on)) }
+$('resDetails').onclick = () => {
+  const open = $('results').classList.toggle('show-details')
+  $('resDetails').setAttribute('aria-expanded', String(open))
+  fitResults()
+  resultViewport = resultSize()
+  if (open && $('results').classList.contains('by-bar')) {
+    // Reveal the whole breakdown if it fits. When the rows stack, keep the
+    // disclosure and the first figures in view instead of skipping to the end.
+    const last = $('resHands').offsetHeight ? $('resHands') : resultBody.querySelector('.results-cards')
+    last.scrollIntoView({ block: 'nearest' })
+  }
+  revealResult($('resDetails'))
+}
 function burstStars({ starRating, newBest }) {
   const wrap = $('celebrate')
   if (!wrap) return
@@ -8003,6 +8948,7 @@ function diagPortText() {
 }
 
 function handleMidiMessage(data, channelBase = 0, fed = false, portId = null) {
+  if (!acceptMidi(data)) return
   const status = data[0]
   // Keylight's own BLOCKS replies (topology, config, acks) are not the keyboard's traffic: not for the device report, not logged
   if (status === 0xf0 && typeof blocksFeed === 'function' && blocksFeed(data, channelBase >= 16 ? 1 : 0)) return   // typeof: tests run this function on its own
@@ -8023,7 +8969,12 @@ function handleMidiMessage(data, channelBase = 0, fed = false, portId = null) {
   if (type === 0x90 && d2 > 0) { handleNoteOn(d1, d2, ch); return }
   if (type === 0x80 || (type === 0x90 && d2 === 0)) { handleNoteOff(d1, ch, type === 0x80 ? d2 : 0); return }
   if (type === 0xB0 && d1 === 64) { logMidi('cc', 64, d2, ch); setSustain(d2 >= 64); return }          // sustain pedal
-  if (type === 0xB0 && (d1 === 120 || d1 === 123)) { stopAll(); return }    // all sound / notes off
+  if (type === 0xB0 && (d1 === 120 || d1 === 123)) {
+    for (const pitch of heldChannels.get(ch) || []) handleNoteOff(pitch, ch)
+    // All Notes Off respects the pedal. All Sound Off cuts pedals on this channel too.
+    if (d1 === 120) stopAll(ch)
+    return
+  }
   // keys play like a piano unless asked: rocking a key bends only with Pitch bend on, pressing in only with Pressure on
   if (type === 0xE0 ? !settings.glide : !settings.expression) return
   const jam = routeToJam() ? jamUi : null   // while Jam shows, its tracks take the gestures instead of the synth
@@ -8047,16 +8998,31 @@ function handleMidiMessage(data, channelBase = 0, fed = false, portId = null) {
   }
 }
 
+function acceptMidi(data) {
+  const status = data?.[0]
+  if (!Number.isInteger(status) || status < 0x80 || status > 0xff) return false
+  if (status >= 0xf0) return true
+  const type = status & 0xf0
+  const count = type === 0xc0 || type === 0xd0 ? 2 : 3
+  for (let i = 1; i < count; i++) if (!Number.isInteger(data[i]) || data[i] < 0 || data[i] > 127) return false
+  if (!IS_NATIVE_HOST || !document.hidden) return true
+  return type === 0x80 || (type === 0x90 && data[2] === 0) ||
+    (type === 0xb0 && (data[1] === 120 || data[1] === 123 || (data[1] === 64 && data[2] < 64)))
+}
+
+const heldChannels = new Map()
 function handleNoteOn(pitch, vel, channel = 0) {
-  if (songRecording?.capturing) return
+  if (songRecording?.capturing || (IS_NATIVE_HOST && document.hidden)) return
   const dialogOpen = !!document.querySelector('dialog[open]')
   if (!dialogOpen && screen === 'exercise') lastActAt = performance.now()
   initAudio()
   lastKeyAt = performance.now()
+  if (!heldChannels.has(channel)) heldChannels.set(channel, new Set())
+  heldChannels.get(channel).add(pitch)
   homeLight?.noteOn(pitch)     // the Home rail lights the same key (only while Home is on screen)
   if (!dialogOpen && routeToJam()) { held.add(pitch); jamUi.noteOn(pitch, vel, channel); return }   // Jam plays it on the selected track: no second sound
   noteOn(pitch, vel, channel)
-  logMidi('on', pitch, vel, channel)
+  logMidi('on', pitch, vel, channel === SCREEN_CHANNEL ? 0 : channel)
   held.add(pitch)
   noteVel.set(pitch, vel)
   tvKeys()
@@ -8067,10 +9033,10 @@ function handleNoteOn(pitch, vel, channel = 0) {
   if (tourIsOpen() || setup.open) return
   // a hand placement guide takes every key: it never starts or scores a song
   if (handGuideRun) { handGuidePress(pitch); return }
-  airSource?.onNoteOn(pitch)
+  if (airSource?.onNoteOn(pitch)) return   // calibration and key checks never start or score a song
   quizPress(pitch)
   if (exercise && screen === 'exercise') exercise.input(pitch, performance.now())
-  if (!player || player.mode === 'WATCH') return
+  if (screen !== 'play' || !player || player.mode === 'WATCH' || (player.armed && !waitArmed())) return
   // Armed Wait mode: the first key starts it, with no count-in. A right key counts as played; a wrong one only sounds.
   if (waitArmed()) {
     if (settings.experience === 'new' && maybeGuideHands()) return
@@ -8079,7 +9045,7 @@ function handleNoteOn(pitch, vel, channel = 0) {
     if (!player.needPitches.has(pitch)) { tvKeys(); return }
   }
   const need = player.waiting ? new Set(player.needPitches) : null
-  const pendingForPitch = settings.fingerCoaching ? player.score.expected.filter((entry) => entry.pitch === pitch && entry.state === 'pending') : []
+  const pendingForPitch = settings.fingerCoaching && !IS_NATIVE_HOST ? player.score.expected.filter((entry) => entry.pitch === pitch && entry.state === 'pending') : []
   const res = player.noteOn(pitch)
   const matched = pendingForPitch.find((entry) => entry.state === 'hit')
   if (matched) cameraCoach.notePlayed(pitch, matched.note)
@@ -8095,10 +9061,28 @@ function handleNoteOn(pitch, vel, channel = 0) {
 }
 // release: the key's release velocity (0..127) when the keyboard sent one, 0 when it did not
 function handleNoteOff(pitch, channel = 0, release = 0) {
+  const pitches = heldChannels.get(channel)
+  if (!pitches?.delete(pitch)) return
+  if (!pitches.size) heldChannels.delete(channel)
+  noteOff(pitch, channel)
+  if (routeToJam()) jamUi.noteOff(pitch, release > 0 ? release : 64, channel)
+  else logMidi('off', pitch, 0, channel === SCREEN_CHANNEL ? 0 : channel)
+  for (const other of heldChannels.values()) if (other.has(pitch)) return
   homeLight?.noteOff(pitch)
-  if (routeToJam()) { noteOff(pitch, channel); held.delete(pitch); letGoAt.set(pitch, performance.now()); jamUi.noteOff(pitch, release > 0 ? release : 64, channel); return }   // noteOff: a key pressed while setup covered Jam sounded on the main synth
-  noteOff(pitch, channel); logMidi('off', pitch, 0, channel); held.delete(pitch); letGoAt.set(pitch, performance.now())
+  held.delete(pitch); letGoAt.set(pitch, performance.now())
   tvKeys()
+}
+
+function releaseInputs() {
+  performanceControls?.panic()
+  stageReleaseAll()
+  quiz?.releasePad?.()
+  jamUi?.releaseNotes()
+  for (const [ch, pitches] of heldChannels) for (const pitch of pitches) handleNoteOff(pitch, ch)
+  pair.down.forEach(keys => keys.clear())
+  pair.pedal.fill(false)
+  stopAll(); setSustain(false)
+  held.clear(); letGoAt.clear(); homeLight?.releaseAll(); tvKeys()
 }
 
 // Two keyboards on two cables play as one row of 48 keys. Each sends notes wherever its own octave
@@ -8140,6 +9124,7 @@ function pairPitch(slot, raw) {
   return pitch >= 0 && pitch <= 127 ? pitch : null
 }
 function pairMessage(slot, data) {
+  if (!acceptMidi(data)) return
   const status = data[0]
   if (status === 0xf0 && typeof blocksFeed === 'function' && blocksFeed(data, slot)) return   // Keylight's own reply: not the keyboard's traffic
   if (typeof deviceSupport !== 'undefined' && deviceSupport) deviceSupport.feed(data, (slot ? midiInput2 : midiInput)?.id)   // the device report sees every paired message once
@@ -8179,6 +9164,7 @@ function pairMessage(slot, data) {
       performanceControls?.send([0x80 | (status & 0x0f), pitch, 0])
       handleNoteOff(pitch, ch)
     }
+    if (d1 === 120) stopAll(ch)
   } else if (type === 0xA0) {
     const pitch = pair.down[slot].get(key)
     if (pitch != null) {
@@ -8292,12 +9278,16 @@ function pickPorts(ins, outs, choice = '', prefer = '') {
 // A keyboard that plays but gets no light notes: choosing it by name helps only on that nameless port.
 const canChooseLights = () => !!midiInput && KB_UNNAMED.test(midiInput.name || '') && !settings.kbPort
 
-// Settings and the setup's list: Automatic, every input by name, and your choice marked
+const keyboardPorts = () => midi ? [...midi.inputs.values()].filter((p) => p && p.state !== 'disconnected' &&
+  !airwavePort(p) && (!p.id || p.id !== performanceControls?.gestureInputId())) : []
+const keyboardChoice = () => airwavePort({ name: settings.kbPort }) ? '' : settings.kbPort
+// Settings and the setup's list: Automatic, keyboard inputs by name, and your choice marked
 // while it's unplugged.
 function fillKbPorts() {
-  const names = midi ? [...new Set([...midi.inputs.values()].filter((p) => p.state !== 'disconnected').map((p) => p.name))] : []
-  const pick = settings.kbPort
-  const inputs = midi ? [...midi.inputs.values()].filter((p) => p.state !== 'disconnected').length : 0
+  const ports = keyboardPorts()
+  const names = [...new Set(ports.map((p) => p.name))]
+  const pick = keyboardChoice()
+  const inputs = ports.length
   const options = [['', !pick && midiInput2 ? 'Automatic (two keyboards)' : !pick && midiInput ? 'Automatic (' + midiInput.name + ')' : 'Automatic'], ...names.map((n) => [n, n])]
   if (inputs >= 2 || pick === TWO_KEYBOARDS) options.push([TWO_KEYBOARDS, 'Two keyboards as one'])
   if (pick && pick !== TWO_KEYBOARDS && !names.includes(pick)) options.push([pick, pick + ' (not connected)'])
@@ -8360,8 +9350,7 @@ async function openMidiPort(port) {
 // one found at boot. The onboarding listens for 'keylight:midi'.
 function bindMidiPorts() {
   if (!midi) return
-  const keyboardInputs = [...midi.inputs.values()].filter((port) => !/airwave/i.test(portLabel(port)) && port.id !== performanceControls?.gestureInputId())
-  const ports = pickPorts(keyboardInputs, midi.outputs.values(), settings.kbPort, normalizeChoice(settings.kbChoice))
+  const ports = pickPorts(keyboardPorts(), midiLightOutputs(), keyboardChoice(), normalizeChoice(settings.kbChoice))
   // joined blocks reached over two links: one keyboard, read from both inputs, lit through both outputs (see midiRowInput)
   ports.rowInput = null
   if (ports.input2 && twiceRow && ports.input2.id === twiceRow) {
@@ -8376,14 +9365,19 @@ function bindMidiPorts() {
   const outputs = [...portsBehind(ports.output), ports.output2].filter(Boolean)
   const sameSelection = (attempt) => attempt && attempt.input === input && attempt.input2 === input2 &&
     attempt.rowInput === ports.rowInput && attempt.output === ports.output && attempt.output2 === ports.output2
-  // A desktop port that opens after the 2.5 s timeout closed on it: the failure is stale, so
-  // the same selection is bound and lit instead of waiting for Retry.
-  if (midiOpenFailure && [midiOpenFailure.input, midiOpenFailure.input2, midiOpenFailure.rowInput,
-    midiOpenFailure.output, midiOpenFailure.output2].filter(Boolean).every((port) => port.connection === 'open')) midiOpenFailure = null
-  if (sameSelection(midiOpening) || sameSelection(midiOpenFailure)) return
+  if (sameSelection(midiOpening)) return
   midiOpening = null
-  midiOpenFailure = null
-  if (!sameSelection(midiOutputFailure)) midiOutputFailure = null
+  // A desktop port can open after its timeout. Recover each link on its
+  // own, without repeatedly opening the ones that still need Retry.
+  const stillFailed = attempt => {
+    if (!sameSelection(attempt)) return null
+    const failed = attempt.failed.filter(p => p.connection !== 'open' || p.state === 'disconnected')
+    if (failed.length === attempt.failed.length) return attempt
+    return failed.length ? { ...attempt, failed, port: failed[0] } : null
+  }
+  const previousInput = midiOpenFailure, previousOutput = midiOutputFailure
+  midiOpenFailure = stillFailed(previousInput)
+  midiOutputFailure = stillFailed(previousOutput)
   const usablePorts = () => {
     const failed = midiOutputFailure?.failed || []
     const row = rowPorts.get(ports.output)
@@ -8392,6 +9386,27 @@ function bindMidiPorts() {
     const b = failed.includes(row?.b) ? null : row?.b
     return { ...ports, output: b ? rowOutput(a, b) : a,
       output2: failed.includes(ports.output2) ? null : ports.output2 }
+  }
+  const bindRemaining = () => {
+    const { failed } = midiOpenFailure
+    const usable = usablePorts()
+    if (failed.includes(input)) {
+      const other = input2 || ports.rowInput
+      const otherOutput = input2 ? usable.output2 : rowPorts.get(usable.output)?.b
+      applyMidiPorts({ input: failed.includes(other) ? null : other, output: otherOutput || null })
+    } else {
+      // Keep the primary keyboard playable if its partner's input is busy.
+      applyMidiPorts({ input, output: usable.output })
+    }
+  }
+  if (midiOpenFailure) {
+    if (midiOpenFailure !== previousInput || midiOutputFailure !== previousOutput) bindRemaining()
+    else {
+      // An unrelated device can arrive or leave while the keyboard is busy.
+      syncMidiChoices()
+      fillKbPorts()
+    }
+    return
   }
   const toOpen = [...inputs, ...(!IS_NATIVE_HOST ? outputs : [])].filter((port) =>
     port?.open && port.connection !== 'open' && !midiOutputFailure?.failed.includes(port))
@@ -8411,18 +9426,10 @@ function bindMidiPorts() {
     })
     const failedOutputs = [...(midiOutputFailure?.failed || []), ...failed.filter((p) => outputs.includes(p))]
     if (failedOutputs.length) midiOutputFailure = { ...attempt, failed: failedOutputs }
-    const failedInput = failed.find((p) => inputs.includes(p))
-    if (failedInput) {
-      midiOpenFailure = { ...attempt, port: failedInput }
-      const usable = usablePorts()
-      if (failed.includes(input)) {
-        const other = input2 || ports.rowInput
-        const otherOutput = input2 ? usable.output2 : rowPorts.get(usable.output)?.b
-        applyMidiPorts({ input: failed.includes(other) ? null : other, output: otherOutput || null })
-      } else {
-        // Keep the primary keyboard playable if its partner's input is busy.
-        applyMidiPorts({ input, output: usable.output })
-      }
+    const failedInputs = failed.filter((p) => inputs.includes(p))
+    if (failedInputs.length) {
+      midiOpenFailure = { ...attempt, port: failedInputs[0], failed: failedInputs }
+      bindRemaining()
       status(midiConnectionStatus(), { label: 'Retry', run: retryMidiOpen })
     } else {
       applyMidiPorts(usablePorts())
@@ -8430,16 +9437,26 @@ function bindMidiPorts() {
   })
 }
 
+function syncMidiChoices() {
+  syncMidiLights()
+  syncKeyboardChoice()
+  if (performanceControls) {
+    // Keep every selected physical port out of the other pickers while a
+    // keyboard opens or waits for Retry, including either half of a row.
+    const reserved = [midiOpening, midiOpenFailure, midiOutputFailure].filter(Boolean)
+    const lightPorts = [midiOutput, midiOutput2, ...reserved.flatMap(p => [p.output, p.output2])]
+    performanceControls.updateMidi(midi, [midiInput, midiInput2, midiRowInput], lightPorts.flatMap(portsBehind),
+      reserved.flatMap(p => [p.input, p.input2, p.rowInput]))
+  }
+}
+
 function applyMidiPorts({ input, output, input2 = null, output2 = null, rowInput = null }) {
   const wasTwo = !!midiInput2
+  if (input !== midiInput || input2 !== midiInput2 || rowInput !== midiRowInput) releaseInputs()
   if (input !== midiInput || input2 !== midiInput2) {
-    performanceControls?.panic()
     for (const m of mpeStates) m.reset()
     if (midiInput) midiInput.onmidimessage = null
     if (midiInput2) midiInput2.onmidimessage = null
-    // the old port's note-offs and pedal-up will never come
-    if (held.size || sustainDown()) { stopAll(); setSustain(false); held.clear(); letGoAt.clear(); tvKeys() }
-    homeLight?.releaseAll()     // the old keyboard's note-offs will never come: the Home rail lets go too
     midiInput = input
     midiInput2 = input2
     diagPortText()
@@ -8476,10 +9493,9 @@ function applyMidiPorts({ input, output, input2 = null, output2 = null, rowInput
   }
   if (output !== midiOutput || output2 !== midiOutput2) { leaveApiMode(); clearNoteLights(); midiOutput = output; midiOutput2 = output2; syncOwnColours(performance.now()) }
   syncPartyLights()      // after the ports above; idempotent, so an open or a first send (both fire onstatechange) rebuilds nothing
-  syncMidiLights()       // generic MIDI key lights: the output may have appeared, left, or become a light keyboard's own
-  syncKeyboardChoice()
-  performanceControls?.updateMidi(midi, [midiInput, midiInput2], [midiOutput, midiOutput2])
+  syncMidiChoices()
   applyKeyCount()
+  airSource?.keyboardChanged()
   // back to one keyboard: its octave goes back to meaning what the screen says
   if (wasTwo && !midiInput2) setKeyboardWindow(kbBase())
   fillKbPorts()
@@ -8592,25 +9608,18 @@ function applyIOSPage() {
   const byId = (id) => document.getElementById(id)
   const say = (id, text) => { const el = byId(id); if (el) el.textContent = text }
   const hide = (el) => { if (el) { el.classList.add('hidden'); el.setAttribute('aria-hidden', 'true') } }
-  // hidden, not removed: the camera, Airwave and recording code still looks these up (and is never started on iOS).
+  // hidden, not removed: the recording code still looks these up (and is never started on iOS). The camera, Airwave and gesture parts
+  // go in applyMobileExclusions, which Android shares.
   // "Support my device" stays: it works without USB here (renderer/device-support.js, the ios option)
-  for (const el of document.querySelectorAll('#btnCamera, #setCamera, #obInstall, #airCard, #setExperimental, #settingsJump [data-jump="setCamera"], #settingsJump [data-jump="setExperimental"], #airwaveNote, #gestureRow, #gestureStatus, #recordTakesRow, #backingRow, #fullMixRow')) hide(el)
-  const fingerSource = byId('fingerSource')
-  if (fingerSource) hide(fingerSource.closest('label'))
-  // gone for good: app.js toggles some of these; the install steps name Homebrew and Terminal; the support dialog holds the Ko-fi link
+  applyMobileExclusions()
+  for (const el of document.querySelectorAll('#obInstall, #recordTakesRow, #backingRow, #fullMixRow')) hide(el)
+  // gone for good: app.js toggles some of these; the install steps name Homebrew and Terminal; the desktop-only dialog is not used here
   for (const el of document.querySelectorAll('#obInstall, #supportDialog, #obSupportHint')) el.remove()
   settings.recordTakes = false   // recording a take saves a video and a file per run: not offered here
   const mission = document.querySelector('.about-mission')
   if (mission) mission.textContent = mission.textContent.replace(/^Free, open-source piano/, 'Piano')
   say('aboutLine', 'Piano lessons with falling notes, sheet music and glowing keys.')
-  // Help card (iPhone/iPad only): the help page and the problem report, out of Advanced so testers and buyers find them
-  const helpRows = byId('setHelpRows')
-  if (helpRows) {
-    for (const id of ['openDiagnostics', 'betaReportHint']) { const el = byId(id); if (el) { if (id === 'betaReportHint') helpRows.after(el); else helpRows.append(el) } }
-    byId('setHelp').classList.remove('hidden')
-  }
-  say('aboutAck', 'Thanks to the open-source music community, whose tools, research and recordings made this app possible.')
-  say('aboutNotices', 'Keylight includes open-source software and recordings: Basic Pitch and TensorFlow.js (Apache 2.0), music-metadata (MIT), OpenSheetMusicDisplay (BSD 3-Clause), the Outfit font (SIL OFL 1.1) and the Salamander Grand Piano recordings (CC BY 3.0). Their full licence texts are under Licences and acknowledgements, below.')
+  for (const id of ['replayTour', 'openHelpPage']) byId(id)?.classList.remove('hidden')
   // Keyboard shortcuts are for a hardware keyboard: no row for them on a touch device
   for (const el of document.querySelectorAll('#openShortcuts, #aboutShortcuts')) hide(el)
   // The picker: "Choose File" only. Photo and video types make iOS offer Photo Library and Take Video (the camera, which this app does not use);
@@ -8633,7 +9642,7 @@ function applyIOSPage() {
   if (hapticsRow) hapticsRow.classList.remove('hidden')    // vibration feedback is an iPhone/iPad setting
   say('kbAutoHint', 'Automatic reads the size from the keyboard you connect.')
   say('fxHint', 'Lite keeps the colours and drops the background blur, soft shadows and slow drift, so older iPhones and iPads stay smooth.')
-  // No keyboard? The setup's connect step has the Bluetooth list, Apple's list and the on-screen keys; the "No keyboard" chip opens it
+  // No keyboard? The setup's connect step has the Bluetooth list, a new scan and the on-screen keys; the "No keyboard" chip opens it
   const chip = byId('kbStatus')
   if (chip) {
     chip.setAttribute('role', 'button')
@@ -8652,18 +9661,26 @@ function applyIOSPage() {
   }
 }
 
-// The system's Bluetooth MIDI pairing sheet (ios-ble.js): a paired keyboard then shows up as an ordinary MIDI port
-function iosPairBluetooth() {
-  return import('./ios-ble.js').then(({ requestPairing }) => requestPairing({ request: androidRequest }, (m) => status(m)))
-    .catch((e) => status('Could not open Bluetooth pairing: ' + (e && e.message ? e.message : 'unavailable')))
+// The compact player picker has about one word of space at large text sizes.
+// Keep the full descriptions in Settings and the same IDs in both lists.
+function applyMobileInstrumentNames() {
+  const names = new Map(instrumentList().map(i => [i.id, i.short]))
+  for (const option of $('btnInst').options) option.textContent = names.get(option.value) || option.textContent
+  const sampled = $('instrument').querySelector('option[value="sampled-piano"]')
+  if (sampled) sampled.textContent = 'Sampled piano'
 }
 
-// "Salamander Piano (sampled)" is cut off on a phone: the iPhone/iPad lists drop the bracketed part
-function applyIOSInstrumentNames() {
-  for (const id of ['instrument', 'btnInst']) {
-    const select = document.getElementById(id)
-    if (select) for (const option of select.options) option.textContent = option.textContent.replace(/\s*\([^)]*\)\s*$/, '')
-  }
+// The iPhone, iPad and Android apps have no camera, hand tracking, Airwave sensor or gesture input (the MediaPipe runtime and its model are
+// left out of both bundles), so those parts leave the page, and About lists only what ships. Hidden, not removed: the camera and Airwave
+// code still looks these elements up and is never started here. Called from boot() on every native host, and again by applyIOSPage.
+function applyMobileExclusions() {
+  const hide = (el) => { if (el) { el.classList.add('hidden'); el.setAttribute('aria-hidden', 'true') } }
+  const say = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text }
+  for (const el of document.querySelectorAll('#btnCamera, #setCamera, #airCard, #setExperimental, #settingsJump [data-jump="setCamera"], #settingsJump [data-jump="setExperimental"], #airwaveNote, #gestureRow, #gestureStatus')) hide(el)
+  const fingerSource = document.getElementById('fingerSource')
+  if (fingerSource) hide(fingerSource.closest('label'))
+  say('aboutAck', 'Thanks to the open-source music community, whose tools, research and recordings made this app possible.')
+  say('aboutNotices', 'Keylight includes open-source software and recordings: Basic Pitch and TensorFlow.js (Apache 2.0), music-metadata (MIT), OpenSheetMusicDisplay (BSD 3-Clause), the Outfit font (SIL OFL 1.1) and the Salamander Grand Piano recordings (CC BY 3.0). Their full licence texts are under Licences and acknowledgements, below.')
 }
 
 // Windows wording on the page (index.html is written for the Mac)
@@ -8740,6 +9757,7 @@ function rememberKeysAt() {
   if (keysStayAt() == null) return
   settings.kbBaseFor[kbLabel()] = kbBase()
   saveSettings()
+  refreshFits()
 }
 function restoreKeysAt() {
   if (keysStayAt() != null) kbOctave = Math.round((keysAt() - kbWindowZero()) / 12)
@@ -8805,6 +9823,7 @@ function learnLengthFromNotes(pitch) {
 // song's window and the wording.
 function applyKeyCount() {
   const keys = kbKeys()
+  refreshFits()
   const range = playerRange()
   setKeyCount(player && !freeplay ? range.keys : keys)
   // A playing cover is re-arranged for the new keys first: the window and the hands then change once, against the new notes.
@@ -9290,7 +10309,7 @@ function nextLevelAt(n, snap, now) {
   let progress = null
   if (!snap.waiting && snap.position != null && snap.tempo > 0 && n && n.start != null) {
     const span = 1.5 * 60 / snap.tempo
-    progress = 1 - Math.min(1, Math.max(0, n.start - snap.position) / span)
+    progress = 1 - Math.min(1, timeUntil(n, snap) / span)
   }
   return nextBrightness(now, progress)
 }
@@ -9614,9 +10633,10 @@ function frame(ts) {
     const chordAlpha = updateFreeplayChord(performance.now())
     let fpGeo = null
     try { fpGeo = drawScene(ctx2d, W, H, freeplayScene(chordAlpha)) } catch (e) { if (!drawErrorLogged) { drawErrorLogged = true; console.log('RENDER ERROR (freeplay) ' + (e && e.message)) } }
-    if (cameraOn() && fpGeo) {
+    keyboardGeometry = fpGeo
+    if ((airSource?.selected() || cameraOn()) && fpGeo) {
       drawFingerBadges(ctx2d, fpGeo, fingerHover(fpGeo))
-      if (!$('camPip').classList.contains('hidden')) drawCamera($('camPipCanvas'))
+      if (cameraOn() && !airSource?.selected() && !$('camPip').classList.contains('hidden')) drawCamera($('camPipCanvas'))
     }
     takeFrameDrawn()
     if (performance.now() > ledOverrideUntil) sendKeys(buildKeyFrame(null))
@@ -9717,7 +10737,7 @@ function frame(ts) {
   $('progressFill').style.width = (pct * 100).toFixed(2) + '%'
   const progress = $('progress'), percent = String(Math.round(pct * 100))
   if (progress.getAttribute('aria-valuenow') !== percent) progress.setAttribute('aria-valuenow', percent)
-  const loop = snap.loop || {}
+  const loop = (loopPanel && snap.loop?.on && loopPanel.loop() ? { ...loopPanel.loop(), on: true } : snap.loop) || {}   // while an end is dragged, where it is now
   const region = $('loopRegion'), mA = $('loopMarkerA'), mB = $('loopMarkerB')
   const at = (t) => Math.max(0, Math.min(100, ((t - secFrom) / secLen) * 100))
   if (loop.on && loop.a != null && loop.b != null && song.duration) {
@@ -9725,19 +10745,36 @@ function frame(ts) {
     region.style.left = at(loop.a) + '%'
     region.style.width = (at(loop.b) - at(loop.a)) + '%'
     mA.style.display = mB.style.display = 'block'
-    mA.style.left = at(loop.a) + '%'
-    mB.style.left = at(loop.b) + '%'
+    for (const [m, t] of [[mA, loop.a], [mB, loop.b]]) { m.style.left = at(t) + '%'; m.style.setProperty('--at', at(t).toFixed(2)) }
   } else { region.style.display = mA.style.display = mB.style.display = 'none' }
-  if (playerHud && hudTickSong !== song) { hudTickSong = song; playerHud.setTicks(song.bars, secFrom, secLen) }
+  if (playerHud && (hudBars.song !== song || hudBars.from !== secFrom || hudBars.end !== player.end)) {
+    hudBars = { song, from: secFrom, end: player.end, spans: barSpans(beatGrid(song), { from: secFrom, end: player.end }), at: -2 }
+    playerHud.setBars(hudBars.spans)
+  }
+  const barNow = spanAt(hudBars.spans, snap.position)
+  if (barNow !== hudBars.at) {
+    hudBars.at = barNow
+    playerHud?.setBar(barNow)
+    setText($('barLabel'), whereText(hudBars.spans, barNow))
+  }
   const fmt = (t) => Math.floor(t / 60) + ':' + String(Math.floor(t % 60)).padStart(2, '0')
-  setText($('timeLabel'), fmt(Math.max(0, snap.position - secFrom)) + ' / ' + fmt(secLen))
+  const clockNow = fmt(Math.max(0, snap.position - secFrom))
+  setText($('timeLabel'), clockNow + ' / ' + fmt(secLen))
+  if (progress.dataset.at !== percent + barNow) {      // spoken when the slider moves a step, not every frame
+    progress.dataset.at = percent + barNow
+    progress.setAttribute('aria-valuetext', (barNow >= 0 ? whereText(hudBars.spans, barNow) + ', ' : '') + clockNow + ' of ' + fmt(secLen))
+  }
   setPlayIcon(snap.playing || snap.waiting)
   syncStartCues()
   $('playhead').style.left = (pct * 100).toFixed(2) + '%'
   if (player.mode === 'WATCH') setText($('scoreHud'), 'Watching')
   else if (player.score) {
     const s = summarize(player.score, player.mode)
-    setText($('scoreHud'), player.score.hits + s.missed + s.skipped ? `${Math.round(s.overallAccuracy * 100)}%${dot()}${s.totalNotesHit} hit` : `${player.score.total} notes`)
+    const total = player.score.total, all = player.song.notes.length
+    // The title counts both hands. The score covers only this section, the
+    // selected hand and notes inside the player's keyboard range.
+    const count = total < all ? `${total} of ${all} to play` : total === 1 ? '1 note' : `${total} notes`
+    setText($('scoreHud'), player.score.hits + s.missed + s.skipped ? `${Math.round(s.overallAccuracy * 100)}%${dot()}${s.totalNotesHit} hit` : count)
   }
 }
 
@@ -9753,11 +10790,16 @@ function pumpAudio() {
 
 /* ============================== misc UI ============================== */
 let toastTimer = null
-function status(msg, action) {
+function status(msg, action, cue) {
   const el = $('status')
   if (!el || !msg) return
   // the Results sheet is modal: the player's "Ready..." cue would sit on top of its stars; other notices still show
   if (!action && msg.startsWith('Ready') && !$('results')?.classList.contains('hidden')) return
+  const ready = !action && (msg === 'Ready. Press Play.' || msg.startsWith('Ready: play the lit key'))
+  if ((ready || cue === 'speed' || cue === 'wait') && el.classList.contains('show') && el.classList.contains('has-action')) return
+  el.classList.toggle('ready-cue', ready)
+  el.classList.toggle('speed-cue', cue === 'speed')
+  el.classList.toggle('wait-cue', cue === 'wait')
   el.textContent = msg
   el.classList.toggle('has-action', !!action)
   if (action) {
@@ -9772,24 +10814,47 @@ function status(msg, action) {
   toastTimer = setTimeout(() => el.classList.remove('show'), action ? 7000 : 2600)
 }
 
-// A styled stand-in for confirm(): Cancel has focus, Escape cancels, focus goes back to where it was.
-function askConfirm(title, text, ok = 'OK', danger = true) {
+// Cancel is the default for confirmations. A failed read can be retried
+// with Return, and navigation cancels that prompt along with its request.
+function askConfirm(title, text, ok = 'OK', danger = true, retrySignal) {
   const dlg = $('confirmDialog')
-  if (dlg.open) return Promise.resolve(false)
+  if (!retrySignal) songRequests.cancel()
+  if (retrySignal?.aborted) return Promise.resolve(false)
+  if (dlg.open) {
+    if (retrySignal) status(text)
+    return Promise.resolve(false)
+  }
   const back = document.activeElement
   $('confirmTitle').textContent = title
   $('confirmText').textContent = text
   if (danger) haptic('warning')
   const okBtn = $('confirmOk')
+  const cancel = $('confirmCancel')
+  cancel.className = danger ? 'primary' : 'ghost'
   okBtn.textContent = ok
   okBtn.className = danger ? 'ghost danger' : 'primary'
   return new Promise((resolve) => {
-    let yes = false
-    okBtn.onclick = () => { yes = true; dlg.close() }
-    $('confirmCancel').onclick = () => dlg.close()
-    dlg.addEventListener('close', () => { resolve(yes); if (back && back.isConnected) back.focus() }, { once: true })
+    // close() queues a later event. Settle this request synchronously so a
+    // replacement prompt cannot consume that event and lose its OK action.
+    const finish = (yes) => {
+      dlg.removeEventListener('close', closed)
+      retrySignal?.removeEventListener('abort', abort)
+      okBtn.onclick = cancel.onclick = null
+      if (dlg.open) dlg.close()
+      if (!retrySignal?.aborted && !document.querySelector('dialog[open]')) {
+        if (back?.isConnected && back.getClientRects().length) back.focus({ preventScroll: true })
+        else restoreScreenFocus({ screen }, false, true)
+      }
+      resolve(yes && !retrySignal?.aborted)
+    }
+    const abort = () => finish(false)
+    const closed = () => { if (!dlg.open) finish(false) }
+    okBtn.onclick = () => finish(true)
+    cancel.onclick = abort
+    retrySignal?.addEventListener('abort', abort, { once: true })
+    dlg.addEventListener('close', closed)
     dlg.showModal()
-    $('confirmCancel').focus()
+    ;(retrySignal ? okBtn : cancel).focus()
   })
 }
 
@@ -10710,17 +11775,33 @@ async function runSelfTest() {
         cancelSongGuide()
         leaveApiMode()
         midiOutput = fake
-        await new Promise((r) => setTimeout(r, 250))
+        // A hidden paused player schedules a frame after 250 ms, plus the time
+        // to paint it. Observe a real frame for every sample instead of racing it.
+        const afterLightUpdate = async (changed) => {
+          const end = performance.now() + 2500
+          while (!changed() && performance.now() < end) await new Promise((r) => setTimeout(r, 20))
+          return changed()
+        }
+        const sampleLights = () => {
+          const before = lastFrame
+          return afterLightUpdate(() => lastFrame > before)
+        }
+        check('the light port gets a player frame', await sampleLights())
         // it never answered, so its own colours were left alone
         const blanked = !sent.some((m) => m[0] === 0xf0 && m[4] === 0x77 && m[6] === 0x10 && (m[7] & 0x0f) === 0)
         const next = new Set([...player.activeNotes(), ...player.upcomingNotes()].map((n) => n.pitch))
         const lit = [...litNotes.keys()]
         check('only the next keys are lit', blanked && !framesDrive() && lit.length > 0 && lit.length <= 4 && lit.every((p) => next.has(p)), lit.join())
-        const velAt = async (st) => { setLightStyle(st, false); await new Promise((r) => setTimeout(r, 120)); return litNotes.get(lit[0]) }
+        const velAt = async (st) => {
+          setLightStyle(st, false)
+          const updated = await sampleLights()
+          check('the next key has a velocity for ' + st, updated && litNotes.has(lit[0]))
+          return litNotes.get(lit[0])
+        }
         const vels = [await velAt('Piano'), await velAt('Stage'), await velAt('User')]
         check('the light style changes the keys', new Set(vels).size >= 2, vels.join())
         showScreen('home')
-        await new Promise((r) => setTimeout(r, 120))
+        await afterLightUpdate(() => litNotes.size === 0)
         check('nothing lit away from a song', litNotes.size === 0, litNotes.size)
         sent.length = 0
         leaveApiMode()
@@ -11088,6 +12169,11 @@ async function runSelfTest() {
         player = new Player({ getCtx: () => clk })
         loadIntoPlayer(song)
         player.setMode('PLAY'); player.setCountIn(0); player.play()
+        // The previous light test left the UI on Home. Neither a real note
+        // nor a setup check should score against a player behind another screen.
+        showScreen('home'); tap(72)
+        check('Home cannot score against the player', screen === 'home' && player.score.hits === 0)
+        showScreen('play')
         for (let i = 0; i < 3; i++) { clk.currentTime = 100.2 + i * 2; player.tick(); tap(song.notes[i].pitch - 12) }
         check('Play notices the keys moved', kbBase() === 24, kbBase())
         player.pause()
@@ -11104,6 +12190,7 @@ async function runSelfTest() {
         for (let i = 0; i < 3; i++) { clk.currentTime = 200.2 + i * 2; player.tick(); tap(song.notes[i].pitch - 12) }
         check('notes off the keys don\'t move the screen', kbBase() === 36, kbBase())
         player.pause()
+        showScreen('home')
         // a press that hits its note clears the count
         fresh()
         plug('ROLI Piano')
@@ -11544,7 +12631,7 @@ async function runSelfTest() {
     check('a seek lands on that bar', Math.abs(timelineX(sheet.timeline, player.currentPosition()) - timelineX(sheet.timeline, song.bars[2])) < 60)
     let everySong = 0, bad = []
     for (const l of LIBRARY) {
-      if (!/\.xml$/.test(l.file)) { everySong++; continue }   // MIDI songs have no score to draw
+      if (!/\.xml$/.test(l.file)) { everySong++; continue }   // the MIDI pieces are drawn below, a few of them
       const r = await fetch('songs/' + l.file)
       const s = await loadSongFile({ name: l.file, text: () => r.text() })
       try {
@@ -11554,7 +12641,20 @@ async function runSelfTest() {
       } catch (e) { bad.push(l.file + ':' + e.message) }
     }
     check('every built-in song draws and lines up', !bad.length && everySong === LIBRARY.length, everySong + (bad.length ? ' bad=' + bad.join(' ') : ''))
-    // no score, no button: a MIDI song; and the strip goes when the song does
+    // the MIDI pieces get a page written from their notes: a plain one, a cadenza bar, empty bars before a key change
+    for (const id of ['satie-gymnopedie-1', 'chopin-nocturne-op9-2', 'schubert-impromptu-90-2']) {
+      const l = LIBRARY.find((x) => x.id === id)
+      try {
+        const buf = await (await fetch('songs/' + l.file)).arrayBuffer()
+        const s = addMidiScore(await loadSongFile({ name: l.file, arrayBuffer: async () => buf }, { ticks: true }), id)
+        await sheet.show(s.score)
+        const at = sheet.timeline, off = s.notes.filter((n) => !at.some((p) => Math.abs(p.t - n.start) < 0.06)).length
+        const groups = noteGroups(s.notes), dark = groups.filter((g) => { const lit = dueSheetHeads(at, g.time, g.notes); return lit.size < new Set(g.notes.map((n) => n.pitch)).size }).length
+        check('every note Wait mode stops for has a head to light: ' + id, !dark, dark + ' of ' + groups.length + ' stops dark')
+        check('a MIDI piece draws and lines up: ' + id, sheet.score === s.score && off <= s.notes.length * 0.03 && at.every((r, i) => !i || r.x >= at[i - 1].x), off + ' of ' + s.notes.length + ' off the line')
+      } catch (e) { check('a MIDI piece draws and lines up: ' + id, false, e && e.message) }
+    }
+    // no score, no button: notes nobody wrote down; and the strip goes when the song does
     const midiSong = { title: 'x', notes: [{ pitch: 60, start: 0, dur: 1, vel: 90, hand: 'right' }], duration: 1, tempo: 120 }
     song = midiSong
     startSong()
@@ -11570,10 +12670,12 @@ async function runSelfTest() {
       await drawn(song.score)
       for (let i = 0; i < 40 && $('sheetStrip').offsetHeight <= 300; i++) await sleep(50)   // layout can lag the drawing on a slow machine
       check('Sheet only hides the falling notes and fills the stage', settings.view === 'SHEET' && $('screen-play').classList.contains('sheet-only') && !$('sheetStrip').classList.contains('hidden') && $('sheetStrip').offsetHeight > 300 && getComputedStyle(canvas.parentElement).display === 'none', $('sheetStrip').offsetHeight)
+      checkNotationFits('Sheet only before seeking')
       sheet.update(player.currentPosition())
       checkNotationFits('Sheet only')
       check('Sheet only keeps the player controls and the Sheet button is locked on', $('btnPlay').offsetParent !== null && $('btnSheet').disabled)
       const row = sheet.timeline.find((r) => r.notes && r.notes.length)
+      check('the noteheads are known', !!row)
       if (row) {
         const rn = { pitch: row.notes[0].pitch, hand: 'right', start: row.t }
         sheet.update(rn.start + 0.01, [rn])
@@ -11604,6 +12706,29 @@ async function runSelfTest() {
     saveSettings()
     showScreen('home')
     hideSheet()
+  }
+  // Touch and MIDI can hold the same physical key. Check both the lights' held
+  // state and the actual synth, including voices still ringing under sustain.
+  {
+    const check = (what, ok) => console.log('SELFTEST input ' + what + ': ' + (ok ? 'ok' : 'FAIL'))
+    try {
+      releaseInputs()
+      stagePress(10, 60); stagePress(11, 60)
+      handleMidiMessage([0x90, 60, 85]); handleMidiMessage([0x91, 60, 90])
+      check('two touches and two channels share a key', activeVoiceCount() === 3 && held.size === 1)
+      stageRelease(10); handleMidiMessage([0x80, 60, 0])
+      check('only the released channel stops', !voiceState(0, 60) && voiceState(1, 60) && voiceState(SCREEN_CHANNEL, 60) && held.has(60))
+      stageRelease(11); stageRelease(11)
+      check('touch lets go once while MIDI is still held', activeVoiceCount() === 1 && held.has(60))
+      handleMidiMessage([0xb0, 64, 127]); handleMidiMessage([0xb1, 123, 0])
+      check('all notes off respects sustain', !held.has(60) && activeVoiceCount() === 1)
+      handleMidiMessage([0x90, 62, 92]); handleMidiMessage([0xb1, 120, 0])
+      check('all sound off is scoped to one channel', activeVoiceCount() === 1 && voiceState(0, 62) && held.has(62))
+      handleMidiMessage([0x90, 62]); handleMidiMessage([0x90, 128, 127])
+      check('malformed MIDI cannot start or release a note', activeVoiceCount() === 1 && voiceState(0, 62) && held.size === 1)
+      releaseInputs()
+      check('disconnect clears voices, pedal and held keys', !activeVoiceCount() && !held.size && !heldChannels.size && !sustainDown())
+    } finally { releaseInputs() }
   }
   // expressive keyboards: an announced bend range wins over the setting; a silent keyboard keeps the setting
   {
@@ -11651,7 +12776,7 @@ async function runSelfTest() {
       seed(); calm(); card.querySelector('[data-reminder="support"]').click()
       st = stored()
       const dlg = $('supportDialog')
-      check('Support Keylight opens the dialog, hides the card and records it', dlg.open && card.classList.contains('hidden') && st.launchesSinceShown === 0 && st.lastShown > 0, JSON.stringify(st))
+      check('the reminder action opens the dialog, hides the card and records it', dlg.open && card.classList.contains('hidden') && st.launchesSinceShown === 0 && st.lastShown > 0, JSON.stringify(st))
       dlg.close()
       seed(); showScreen('settings'); calm()
       check('never on another screen', card.classList.contains('hidden'))
@@ -11759,7 +12884,15 @@ async function runSelfTest() {
       // the setup's level question: answers wait for Continue, then set the defaults
       settings.experience = ''
       openSetup('level')
-      document.querySelector('#obLevel [data-level="new"]').click()
+      const beginner = document.querySelector('#obLevel [data-level="new"]')
+      beginner.focus()
+      beginner.click()
+      check('selecting a level keeps keyboard focus', document.activeElement === beginner && beginner.getAttribute('aria-checked') === 'true')
+      const chooseWithKey = (key) => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+      chooseWithKey('ArrowDown')
+      check('level arrows move focus and choice together', document.activeElement.dataset.level === 'some' && setup.level === 'some' && beginner.tabIndex === -1)
+      chooseWithKey('Home')
+      check('one level is in the tab order', document.activeElement === beginner && $('obLevel').querySelectorAll('[tabindex="0"]').length === 1)
       check('the level step shows Continue once answered', !$('obNext').classList.contains('hidden') && settings.experience === '')
       applySetupLevel()
       check('Brand new: finger numbers, 0.75x and hand placement on Auto', settings.experience === 'new' && settings.labels === 'fingers' && settings.rate === 0.75 && settings.handGuide === 'auto')
@@ -12159,9 +13292,36 @@ async function runSelfTest() {
       $('searchEmpty').querySelector('[data-empty="clear"]').click()
       check('clear filters', grid() === total && !libFilter.level && !libFilter.composer && $('clearFilters').classList.contains('hidden'), grid())
       // the catalogue: quick browse, accent-blind multi-word search, era and mood filters, the empty state
-      check('quick browse shows with no search and no filter', !$('libBrowse').classList.contains('hidden') && $('browseMoods').children.length > 0 && $('browseComposers').children.length > 0, $('browseComposers').children.length)
+      const press = (name) => $('songToggles').querySelector('[data-toggle="' + name + '"]').click()
+      const lines = [...$('libraryGrid').querySelectorAll('.lib-level')].map((n) => n.textContent)
+      check('every cover says its level, easiest first', [...$('libraryGrid').children].every((t) => t.querySelector('.lib-level')) && (sortMode !== 'level' || lines[0].endsWith('First steps')), lines[0])
+      press('originals')
+      const own = allSongs().filter((i) => i.artist === ORIGINALS)
+      check('one tap: Keylight Originals', grid() === own.length && own.length > 0 && !$('clearFilters').classList.contains('hidden'), grid())
+      press('mine')
+      check('one tap: they combine', grid() < own.length + 1 && $('libCount').textContent.includes('at your level'), $('libCount').textContent)
+      setFilter({ level: 'Virtuoso' })
+      check('a level chosen by hand replaces My level', !libFilter.mine && grid() === 0 && $('searchEmptyTitle').textContent === 'No song here matches', $('searchEmptyTitle').textContent)
+      clearFilters()
+      check('clear filters turns the one-tap ones off too', grid() === total && !$('songToggles').querySelector('.on'), grid())
       $('search').value = 'fur elise'; searchTerm = 'fur elise'; renderLibrary()
-      check('search ignores accents', grid() >= 1 && [...$('libraryGrid').querySelectorAll('.tile-name')].some((n) => n.textContent === 'Für Elise') && $('libBrowse').classList.contains('hidden'), grid())
+      check('search ignores accents', grid() >= 1 && [...$('libraryGrid').querySelectorAll('.tile-name')].some((n) => n.textContent === 'Für Elise'), grid())
+      const eliseCount = grid()
+      press('originals')
+      check('hidden matches explain the active filters', grid() === 0 && $('searchEmptyTitle').textContent.includes('hidden by filters') && $('searchEmptyText').textContent.includes('Originals'))
+      $('searchChips').querySelector('[data-chip="lessons"]').click()
+      const hiddenSongs = $('searchEmptyClear').querySelector('[data-match="songs"]')
+      check('lessons can find songs hidden by filters', !hiddenSongs.hidden && hiddenSongs.textContent.includes(String(eliseCount)))
+      hiddenSongs.click()
+      check('switching back explains hidden matches', searchChip === 'songs' && $('searchEmptyTitle').textContent.includes('hidden by filters'))
+      $('searchEmptyClear').querySelector('[data-empty="clear"]').click()
+      check('showing matches preserves search', searchTerm === 'fur elise' && $('search').value === searchTerm && grid() === eliseCount)
+      $('search').value = 'Find the Key'; searchTerm = 'find the key'; renderLibrary()
+      const gameMatch = $('searchEmptyClear').querySelector('[data-match="games"]')
+      check('a game match is offered in Songs', grid() === 0 && gameMatch && !gameMatch.hidden)
+      gameMatch?.click()
+      check('the game match opens with the query intact', searchChip === 'games' && $('searchGames').childElementCount > 0 && $('search').value === 'Find the Key')
+      $('searchChips').querySelector('[data-chip="songs"]').click()
       $('search').value = 'beethoven calm zzz'; searchTerm = 'beethoven calm zzz'; renderLibrary()
       check('every typed word is required', grid() === 0 && !$('searchEmpty').classList.contains('hidden') && !!$('searchEmpty').querySelector('[data-empty="add"]:not([hidden])'), grid())
       $('search').value = ''; searchTerm = ''
@@ -12170,7 +13330,7 @@ async function runSelfTest() {
       setFilter({ level: '', composer: '', era: '', mood: '', length: '' })
       const long = [...allSongs()].filter((i) => i.heavy).length
       check('long piece marker', document.querySelectorAll('#libraryGrid .long-tag').length === long && long > 0, long)
-      check('search chips kept', ['songs', 'lessons', 'games', 'fav'].every((c) => document.querySelector('#searchChips [data-chip="' + c + '"]')))
+      check('search chips kept', ['songs', 'lessons', 'games'].every((c) => document.querySelector('#searchChips [data-chip="' + c + '"]')) && ['mine', 'fits', 'originals', 'fav', 'imported'].every((c) => document.querySelector('#songToggles [data-toggle="' + c + '"]')))
       // goal ring
       const g = goalProgress(300, 10), g2 = goalProgress(600, 10), g3 = goalProgress(59, 5)
       check('goal ring maths', g.mins === 5 && g.frac === 0.5 && !g.done && g.left === 5 && g2.done && g2.frac === 1 && g3.mins === 0 && cleanGoal(7) === 10 && cleanGoal('20') === 20 && crossedGoal(599, 600, 10) && !crossedGoal(600, 601, 10) && !crossedGoal(0, 599, 10))
@@ -12179,8 +13339,14 @@ async function runSelfTest() {
       updateHome()
       await sleep(250)
       check('goal ring shows 5 of 10', $('goalNow').textContent === '5' && $('goalTotal').textContent === '10' && /^50(\.0)?,? 100$/.test($('goalArc').style.strokeDasharray) && !$('goalRing').classList.contains('done'), $('goalArc').style.strokeDasharray)
+      const goalName = () => $('goalRing').getAttribute('aria-label')
+      check('goal progress keeps word boundaries for voice control', $('goalRing').querySelector('.gr-text').textContent.trim() === '5 of 10 min 5 min to go')
+      check('goal ring voice label follows visible progress', goalName().includes('5 of 10 min') &&
+        goalName().startsWith(STUDIO ? $('todayLine').textContent : '5 of 10 min 5 min to go'))
       settings.goalMin = 5; updateGoal(); await sleep(50)
       check('goal reached state', $('goalRing').classList.contains('done') && $('goalNote').textContent === 'Goal reached')
+      check('changing daily goal updates the visible and spoken target', goalName().includes('5 of 5 min') &&
+        goalName().includes('Goal reached') && (!STUDIO || $('todayLine').textContent.endsWith('5 of 5 min')))
       // shortcuts and About
       showScreen('home')
       $('search').dispatchEvent(new KeyboardEvent('keydown', { key: '?', bubbles: true }))
@@ -12335,10 +13501,18 @@ async function runSelfTest() {
       check('Achievements opened from Home goes back to Home', onAch && screen === 'home', screen)
       // the hub
       q('#practiceRail [data-go="practice"]').click()
-      const cards = [...document.querySelectorAll('#screen-practice .pr-card')].map((c) => c.dataset.id)
-      check('the hub shows every activity and Practice is the current tab', screen === 'practice' && cards.join() === ACTIVITIES.map((a) => a.id).join() && !!q('#nav [data-screen="practice"].on') && nav.depth() === 1, cards.join())
-      const pickers = ACTIVITIES.filter((a) => a.kind === 'exercise').every((a) => !!q(`#screen-practice [data-id="${a.id}"] select`) && q(`#screen-practice [data-id="${a.id}"] .pr-best`).textContent.length > 0)
-      check('each exercise has a level picker and a best-result line', pickers)
+      const cards = [...document.querySelectorAll('#screen-practice .pr-item')].map((c) => c.dataset.id)
+      check('the hub shows every activity once, in its two lists, and Practice is the current tab', screen === 'practice' && cards.join() === 'ear,echo,rhythm,sight,playground,jam,toolbox,games,metronome' && cards.slice().sort().join() === ACTIVITIES.map((a) => a.id).sort().join() && !!q('#nav [data-screen="practice"].on') && nav.depth() === 1, cards.join())
+      const pickers = ACTIVITIES.filter((a) => a.kind === 'exercise').every((a) => !!q(`#screen-practice [data-id="${a.id}"] select`) && q(`#screen-practice [data-id="${a.id}"] select`).options.length === a.levels && q(`#screen-practice [data-id="${a.id}"] .pr-line`).textContent === a.line)
+      check('each exercise has a picker with all its levels and a line that says what it is', pickers)
+      const manual = q('#screen-practice [data-id="ear"] select')
+      manual.value = '2'; manual.dispatchEvent(new Event('change'))
+      startBtn('ear').click(); await sleep(40)
+      const onTwo = practiceRun?.level === 2
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      await sleep(30)
+      check('an unfinished round keeps the selected Practice level', onTwo && screen === 'practice' && manual.value === '2')
+      manual.value = '1'; manual.dispatchEvent(new Event('change'))
       // ear training: a perfect round, then Harder
       const courseBefore = localStorage.getItem('lumi.course')
       startBtn('ear').click(); await sleep(40)
@@ -12358,7 +13532,7 @@ async function runSelfTest() {
       check('the picker suggests the next level after a 90% round', sel.value === '2' && sel.selectedOptions[0].getAttribute('aria-label').includes('suggested'), sel.value + ' ' + sel.selectedOptions[0].textContent)
       // a poor round: Back to Practice and Again; Escape and the Android back button also return
       sel.value = '1'; sel.dispatchEvent(new Event('change'))
-      check('the best result shows for the chosen level', q('#screen-practice [data-id="ear"] .pr-best').textContent.includes('100%'), q('#screen-practice [data-id="ear"] .pr-best').textContent)
+      check('the best result shows for the chosen level', q('#screen-practice [data-id="ear"] .pr-line').textContent.includes('100%'), q('#screen-practice [data-id="ear"] .pr-line').textContent)
       startBtn('ear').click(); await sleep(40)
       await playEar(false)
       const labels2 = [...document.querySelectorAll('#screen-exercise .ex-acts button')].map((b) => b.textContent)
@@ -12401,6 +13575,9 @@ async function runSelfTest() {
       // the metronome
       const m = () => practiceUi.metronome()
       const setBpm = (v) => { const i = q('#prTempo'); i.value = String(v); i.dispatchEvent(new Event('change')) }
+      const metroRow = q('#screen-practice [data-id="metronome"] .pr-go')
+      metroRow.click()
+      check('the metronome opens under its row', metroRow.getAttribute('aria-expanded') === 'true' && q('.pr-metro').getClientRects().length > 0)
       q('#screen-practice .pr-start').click()
       let pending = 0, lit = false
       for (let i = 0; i < 70; i++) { await sleep(20); pending = Math.max(pending, pendingClicks()); lit = lit || !!q('#screen-practice .pr-dot.now') }
@@ -12413,6 +13590,8 @@ async function runSelfTest() {
       q('#screen-practice [data-n="3"]').click(); await sleep(60)
       check('tempo is held to 40-220 and beats per bar can change while running', clamped === 220 && floor === 40 && m().bpm === 120 && m().beatsPerBar === 3 && document.querySelectorAll('#screen-practice .pr-dot').length === 3 && practiceUi.metronomeRunning(), `bpm=${m().bpm} bpb=${m().beatsPerBar}`)
       q('#screen-practice .pr-tap').click(); await sleep(500); q('#screen-practice .pr-tap').click()
+      metroRow.click()
+      check('closed, it keeps running and its row says so', practiceUi.metronomeRunning() && q('.pr-metro').hidden && q('#screen-practice [data-id="metronome"] .pr-line').textContent === 'Running at ' + m().bpm)
       check('tap tempo sets the tempo', m().bpm >= 100 && m().bpm <= 130, 'bpm=' + m().bpm)
       q('#screen-practice .pr-start').click()
       check('the metronome stops on Stop and its clicks are cancelled', !practiceUi.metronomeRunning() && pendingClicks() === 0 && !q('#screen-practice .pr-dot.now') && q('#screen-practice .pr-start').textContent === 'Start', 'pending=' + pendingClicks())
@@ -12495,7 +13674,7 @@ async function runSelfTest() {
       let blob = null
       URL.createObjectURL = (b) => { blob = b; return 'blob:jam-test' }
       HTMLAnchorElement.prototype.click = function () { /* no save dialog in the test */ }
-      clickLabel('Export the session as a MIDI file'); await sleep(50)
+      clickLabel('Export MIDI file for this session'); await sleep(50)
       URL.createObjectURL = realCreate; HTMLAnchorElement.prototype.click = realClick
       const head = blob ? new TextDecoder().decode(new Uint8Array(await blob.arrayBuffer()).slice(0, 4)) : ''
       check('export produces a MIDI file', head === 'MThd', head)
@@ -12686,6 +13865,9 @@ async function runSelfTest() {
         keyTap('Enter')
       } finally { delete p.currentPosition }
       check('last tap pauses in review', lyricsEditor.session.step === 'review' && !p.active)
+      const previews = [...$('lyricsReview').querySelectorAll('.le-preview')]
+      check('preview names include the visible time and words', previews.length === 3 &&
+        previews.every(b => b.ariaLabel.includes(b.querySelector('.le-time').textContent + ' ' + b.querySelector('.le-words').textContent)))
       await lyricsEditor.save()
       const lines = lyricsOfSong(await getImported(savedId))
       check('saves three timed lines', lines.length === 3 && lines.every((line, i) => line.t === i), JSON.stringify(lines))
@@ -12705,6 +13887,8 @@ async function runSelfTest() {
       onFinish({ mode: 'WATCH' })
       check('song end returns to review without results', lyricsEditor.session.step === 'review' && $('results').classList.contains('hidden'))
       for (const button of $('lyricsReview').querySelectorAll('button[aria-label^="Clear,"]')) button.click()
+      const untimed = $('lyricsReview').querySelector('.le-preview:disabled')
+      check('untimed words stay readable', untimed && getComputedStyle(untimed).opacity === '1' && untimed.ariaLabel.includes(untimed.textContent))
       check('offers removal when all times are cleared', $('lyricsSave').textContent === 'Remove lyrics')
       await lyricsEditor.save()
       check('clears saved lyrics', lyricsOfSong(await getImported(savedId)).length === 0 && $('btnLyrics').classList.contains('hidden') &&
@@ -12921,6 +14105,31 @@ async function runSelfTest() {
           'next=' + next.className + ' again=' + again.className + ' display=' + getComputedStyle(again).display)
         walk('results', $('results'))
         hideResults()
+
+        // A watched song clears the chart. The next score must draw its
+        // columns before the first focus decision, even at the same width.
+        showResults({ ...base, watched: true, mode: 'WATCH' })
+        check('watched results have a visible way on', $('results').classList.contains('watched') &&
+          resultBody.contains(document.activeElement) && !resultScrollBy(document.activeElement))
+        hideResults()
+        const original = player.score.expected
+        const oldHeight = resultBody.style.maxHeight
+        try {
+          resultBody.style.maxHeight = '152px'
+          player.score.expected = original.map(e => ({ ...e, state: 'hit', kind: 'perfect', ms: 0 }))
+          showResults({ ...summarize(player.score, 'PRACTISE'), mode: 'PRACTISE' })
+          check('first layout includes the bar chart', $('resBars').querySelector('.rb-cols')?.offsetHeight > 0)
+          await settle()
+          check('a long score opens at the top', resultBody.scrollTop === 0 && document.activeElement === $('rbTitle'))
+          hideResults()
+          showResults({ ...base, watched: false, mode: 'WATCH' })
+          check('a tall ring score starts at the heading', document.activeElement === $('resHead') &&
+            $('results').classList.contains('rb-full') && !$('results').querySelector('.results-rail')?.offsetHeight)
+        } finally {
+          hideResults()
+          player.score.expected = original
+          resultBody.style.maxHeight = oldHeight
+        }
       } else check('the player opened', false, 'screen ' + screen)
     } catch (e) { check('run', false, e && e.message) }
     finally {

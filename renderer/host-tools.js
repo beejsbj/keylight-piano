@@ -10,13 +10,26 @@ export async function copyText(text) {
   if (!IS_NATIVE_HOST) {
     try { await navigator.clipboard.writeText(text); return } catch (_e) { browserFailed = true }
   }
-  if (IS_NATIVE_HOST) { try { await nativeRequest('clipboard', { text }); return } catch (_e) { browserFailed = true } }
+  if (IS_NATIVE_HOST) {
+    try {
+      if (await nativeRequest('clipboard', { text }) !== false) return
+    } catch { /* the selectable text fallback also works if the bridge is unavailable */ }
+    browserFailed = true
+  }
   if (browserFailed) {
     const area = document.createElement('textarea')
     area.value = text; area.setAttribute('readonly', ''); area.style.position = 'fixed'; area.style.opacity = '0'
-    document.body.append(area); area.select()
-    const ok = document.execCommand('copy'); area.remove()
-    if (!ok) throw new Error('copy refused')
+    // The rest of the document is inert while a modal is open.
+    const host = document.activeElement?.closest?.('dialog[open]') || document.body
+    const focused = document.activeElement
+    host.append(area)
+    try {
+      area.select()
+      if (!document.execCommand('copy')) throw new Error('copy refused')
+    } finally {
+      area.remove()
+      focused?.focus?.({ preventScroll: true })
+    }
   }
 }
 

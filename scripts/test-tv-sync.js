@@ -361,6 +361,23 @@ async function main() {
         sameList(T.activeNotes(s.notes, pos), p.activeNotes(pos))
         sameList(T.upcomingNotes(s.notes, pos), p.upcomingNotes(pos))
       }
+      // and through the real encoder, with times that are no whole milliseconds (Astra recheck)
+      const { encodeSong } = await load('tv-link.js'), raw2 = s.notes.map((n, i) => ({ ...n, start: n.start + ((i * 7) % 10) / 10000 / 3 })).sort((x, y) => x.start - y.start), q = new Player({})
+      q.load({ title: 'digits', notes: raw2, duration: 41, tempo: 120 }); const far = T.decodeSong(JSON.parse(JSON.stringify(encodeSong(q, { id: 'digits', keyCount: 24 })))).notes
+      for (let i = 0; i < 25; i++) {
+        const a = q.speedNotes[i * 2].start, b = q.speedNotes[i * 2 + 9].start; if (!(b > a)) continue
+        q.setLoop(a, b, true)
+        for (const pos of [a - 0.03, a, b - 0.4, b - 0.01, b]) assert.deepEqual(T.upcomingNotes(far, pos, q.loop).map((n) => [n.pitch, n.start]), q.upcomingNotes(pos).map((n) => [n.pitch, n.start]))
+      }
+      // and with a loop: the same notes inside it, before it, past it and round its end
+      for (let i = 0; i < 12; i++) {
+        const a = i % 2 ? s.notes[Math.floor(rand() * 40)].start : rand() * 20, b = a + 0.2 + rand() * 6
+        p.setLoop(a, b, true)
+        for (const pos of [a - 0.5, a, a + 1e-4, (a + b) / 2, b - 1e-3, b, b + 0.5, ...s.notes.filter((n) => n.start >= a - 1 && n.start <= b + 1).slice(0, 20).map((n) => n.start)]) {
+          sameList(T.activeNotes(s.notes, pos, { a, b }), p.activeNotes(pos))
+          sameList(T.upcomingNotes(s.notes, pos, { a, b }), p.upcomingNotes(pos))
+        }
+      }
     }
   }
 

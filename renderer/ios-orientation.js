@@ -1,5 +1,5 @@
-// iPhone only: the player (and lesson) screen turns the phone to landscape while it is open, and lets it rotate freely again
-// when it closes. The native side (ios/Keylight/WebViewController.swift, bridge op "orientation") ignores the request on an iPad.
+// The player and lessons prefer landscape on a compact phone. The native host
+// keeps rotation available and leaves resizable displays in their current pose.
 // app.js calls enterPlayer() / leavePlayer() from showScreenNow; both are harmless no-ops on every other platform.
 import { IS_IOS } from './platform.js'
 

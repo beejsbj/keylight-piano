@@ -59,20 +59,33 @@ export function cleanCoverNotes(rawNotes) {
   return mergeTrueOverlaps(cleaned)
 }
 
+// All callers supply fresh, sorted notes. Compact those copies in place.
 function mergeTrueOverlaps(notes) {
-  const out = []
-  const lastByPitch = new Map()
+  let count = 0
+  const lastByPitch = new Array(128)
   for (const n of notes) {
-    const prev = lastByPitch.get(n.pitch)
+    const prev = lastByPitch[n.pitch]
     if (prev && n.start < prev.start + prev.dur - OVERLAP_EPS) {
       prev.dur = Math.max(prev.dur, n.start + n.dur - prev.start)
       continue
     }
-    const copy = { pitch: n.pitch, start: n.start, dur: n.dur }
-    out.push(copy)
-    lastByPitch.set(n.pitch, copy)
+    notes[count++] = n
+    lastByPitch[n.pitch] = n
   }
-  return out
+  notes.length = count
+  return notes
+}
+
+const byOnset = (a, b) => a.start - b.start || a.pitch - b.pitch
+const byPitch = (a, b) => a.pitch - b.pitch
+
+// Most clusters are single notes or simultaneous chords already in pitch order.
+// Rolled chords can still need a sort. Each cluster owns its array.
+function orderByPitch(notes) {
+  for (let i = 1; i < notes.length; i++) {
+    if (notes[i - 1].pitch > notes[i].pitch) return notes.sort(byPitch)
+  }
+  return notes
 }
 
 // Anchor each cluster to its first note so arpeggios never chain past 30 ms.
@@ -90,66 +103,67 @@ function clusterOnsets(notes, gap = ONSET_CLUSTER_GAP) {
 }
 
 function assignHandsViterbi(clusters) {
-  if (!clusters.length) return []
-  const statesPerStep = clusters.map((cl) => {
-    const ns = cl.notes.slice().sort((a, b) => a.pitch - b.pitch)
+  // A state is a split index into this onset's pitch order. The cluster
+  // owns its list, so no candidate needs copies of the left and right notes.
+  const candidates = (cl) => {
+    const ns = orderByPitch(cl.notes)
     const m = ns.length
     const cands = []
     for (let k = 0; k <= m; k++) {
-      const lh = ns.slice(0, k)
-      const rh = ns.slice(k)
       let emit = 0
       let lhCenter = null
       let rhCenter = null
-      if (lh.length) {
-        const spanL = lh[lh.length - 1].pitch - lh[0].pitch
+      if (k) {
+        const spanL = ns[k - 1].pitch - ns[0].pitch
         if (spanL > MAX_HAND_SPAN) emit += 50 + 8 * (spanL - MAX_HAND_SPAN)
         else if (spanL > 9) emit += 0.6 * (spanL - 9)
-        if (lh.length > 4) emit += 12 * (lh.length - 4)
+        if (k > 4) emit += 12 * (k - 4)
         let sum = 0
-        for (const x of lh) {
+        for (let i = 0; i < k; i++) {
+          const x = ns[i]
           sum += x.pitch
           if (x.pitch >= 64) emit += 3 * (x.pitch - 63)
           else if (x.pitch >= 60) emit += 0.6 * (x.pitch - 59)
         }
-        lhCenter = sum / lh.length
+        lhCenter = sum / k
       }
-      if (rh.length) {
-        const spanR = rh[rh.length - 1].pitch - rh[0].pitch
+      if (k < m) {
+        const spanR = ns[m - 1].pitch - ns[k].pitch
         if (spanR > MAX_HAND_SPAN) emit += 50 + 8 * (spanR - MAX_HAND_SPAN)
         else if (spanR > 9) emit += 0.6 * (spanR - 9)
-        if (rh.length > 4) emit += 12 * (rh.length - 4)
+        if (m - k > 4) emit += 12 * (m - k - 4)
         let sum = 0
-        for (const x of rh) {
+        for (let i = k; i < m; i++) {
+          const x = ns[i]
           sum += x.pitch
           if (x.pitch < 55) emit += 4 * (55 - x.pitch)
           else if (x.pitch < 60) emit += 0.6 * (60 - x.pitch)
         }
-        rhCenter = sum / rh.length
+        rhCenter = sum / (m - k)
       }
       // Keep treble top melody in the right hand; allow low bass chords (< C4) to stay in the left hand.
       if (m >= 2 && k === m && ns[m - 1].pitch >= 60) emit += 18
       else if (m === 1 && k === 1 && ns[0].pitch >= 60) emit += 1.5
       cands.push({
-        lh,
-        rh,
         emit,
         lhCenter,
         rhCenter,
-        lhMax: lh.length ? lh[lh.length - 1].pitch : null,
-        rhMin: rh.length ? rh[0].pitch : null
+        lhMax: k ? ns[k - 1].pitch : null,
+        rhMin: k < m ? ns[k].pitch : null
       })
     }
     return cands
-  })
+  }
 
-  let dp = statesPerStep[0].map((c) => c.emit)
+  // Transitions need only adjacent steps. Keep the winning split indices
+  // for backtracking and release each row of candidates as we advance.
+  let prev = candidates(clusters[0])
+  let dp = prev.map((c) => c.emit)
   const back = [null]
-  for (let t = 1; t < statesPerStep.length; t++) {
+  for (let t = 1; t < clusters.length; t++) {
     const dt = Math.max(clusters[t].start - clusters[t - 1].start, 0.05)
     const timeScale = Math.min(1, 0.5 / dt)
-    const prev = statesPerStep[t - 1]
-    const cur = statesPerStep[t]
+    const cur = candidates(clusters[t])
     const nextDp = new Array(cur.length)
     const from = new Array(cur.length)
     for (let j = 0; j < cur.length; j++) {
@@ -187,62 +201,65 @@ function assignHandsViterbi(clusters) {
       from[j] = bestI
     }
     dp = nextDp
+    prev = cur
     back.push(from)
   }
 
   let pick = 0
   for (let i = 1; i < dp.length; i++) if (dp[i] < dp[pick]) pick = i
-  const chosen = new Array(statesPerStep.length)
-  for (let t = statesPerStep.length - 1; t >= 0; t--) {
+  const chosen = new Array(clusters.length)
+  for (let t = clusters.length - 1; t >= 0; t--) {
     chosen[t] = pick
     if (t > 0) pick = back[t][pick]
   }
 
-  const out = []
-  for (let t = 0; t < statesPerStep.length; t++) {
-    const st = statesPerStep[t][chosen[t]]
-    for (const n of st.lh) out.push({ pitch: n.pitch, start: n.start, dur: n.dur, hand: 'left' })
-    for (const n of st.rh) out.push({ pitch: n.pitch, start: n.start, dur: n.dur, hand: 'right' })
+  const left = []
+  const right = []
+  for (let t = 0; t < clusters.length; t++) {
+    const ns = clusters[t].notes
+    for (let i = 0; i < ns.length; i++) {
+      if (i < chosen[t]) left.push(ns[i])
+      else right.push(ns[i])
+    }
   }
-  return out
+  return { left: left.sort(byOnset), right: right.sort(byOnset) }
 }
 
-function groupMeta(notes) {
-  return clusterOnsets(notes, ONSET_CLUSTER_GAP).map((cl) => {
-    const sorted = cl.notes.slice().sort((a, b) => a.pitch - b.pitch)
-    let maxEnd = 0
-    for (const n of sorted) maxEnd = Math.max(maxEnd, n.start + n.dur)
-    return {
-      start: cl.start,
-      maxEnd,
-      notes: sorted,
-      sig: sorted.map((n) => n.pitch).join(',')
-    }
-  })
+function samePitches(a, b) {
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) if (a[i].pitch !== b[i].pitch) return false
+  return true
+}
+
+function latestEnd(notes) {
+  let end = 0
+  for (const n of notes) end = Math.max(end, n.start + n.dur)
+  return end
 }
 
 // Collapse rapid identical chord re-triggers in the left hand into sustained holds.
 function suppressLeftChugging(lhNotes, holdWindow) {
-  const groups = groupMeta(lhNotes)
+  const groups = clusterOnsets(lhNotes)
   if (groups.length < CHUG_MIN_RUN) return lhNotes
+  for (const g of groups) orderByPitch(g.notes)
   const kept = []
   let i = 0
   while (i < groups.length) {
     let j = i + 1
     while (
       j < groups.length &&
-      groups[j].sig === groups[i].sig &&
+      samePitches(groups[j].notes, groups[i].notes) &&
       groups[j].start - groups[j - 1].start <= CHUG_MAX_IOI &&
-      groups[j].start - groups[j - 1].maxEnd <= CHUG_MAX_GAP
+      groups[j].start - latestEnd(groups[j - 1].notes) <= CHUG_MAX_GAP
     ) {
       j++
     }
     if (j - i < CHUG_MIN_RUN) {
-      for (let k = i; k < j; k++) kept.push(groups[k])
+      for (let k = i; k < j; k++) kept.push(...groups[k].notes)
     } else {
-      let active = groups[i].notes.map((n) => ({ ...n }))
+      let active = groups[i].notes
       let activeStart = groups[i].start
-      kept.push({ start: activeStart, notes: active })
+      kept.push(...active)
       for (let k = i + 1; k < j; k++) {
         const g = groups[k]
         if (g.start - activeStart < holdWindow) {
@@ -255,28 +272,27 @@ function suppressLeftChugging(lhNotes, holdWindow) {
             const clipped = g.start - n.start - 0.01
             if (n.start + n.dur > g.start && clipped >= MIN_DUR) n.dur = clipped
           }
-          active = g.notes.map((n) => ({ ...n }))
+          active = g.notes
           activeStart = g.start
-          kept.push({ start: activeStart, notes: active })
+          kept.push(...active)
         }
       }
     }
     i = j
   }
-  const out = []
-  for (const g of kept) out.push(...g.notes)
-  return out
+  // Restore onset order for rolled chords before thinning.
+  return kept.sort(byOnset)
 }
 
 // Suppress rapid chugging only on inner right-hand voices (below a simultaneous or still-ringing
 // higher melody note); never touch the top melody voice.
 function suppressRightInnerChugging(rhNotes, holdWindow) {
-  const groups = groupMeta(rhNotes)
+  const groups = clusterOnsets(rhNotes)
   if (groups.length < CHUG_MIN_RUN) return rhNotes
-  const topSet = new Set()
   const innerByPitch = new Map()
   const activeTop = []
   for (const g of groups) {
+    orderByPitch(g.notes)
     const top = g.notes[g.notes.length - 1]
     let soundingHigher = false
     for (let a = activeTop.length - 1; a >= 0; a--) {
@@ -284,7 +300,6 @@ function suppressRightInnerChugging(rhNotes, holdWindow) {
       if (activeTop[a].pitch > top.pitch) soundingHigher = true
     }
     if (!soundingHigher) {
-      topSet.add(top)
       activeTop.push({ pitch: top.pitch, end: top.start + top.dur })
     }
     const innerLimit = soundingHigher ? g.notes.length : g.notes.length - 1
@@ -326,7 +341,8 @@ function suppressRightInnerChugging(rhNotes, holdWindow) {
     }
   }
   if (!dropped.size) return rhNotes
-  return rhNotes.filter((n) => topSet.has(n) || !dropped.has(n))
+  // Only inner voices enter the lists above, so the top notes cannot be dropped.
+  return rhNotes.filter((n) => !dropped.has(n))
 }
 
 // In easy mode, drop lower accompaniment notes that start underneath a still-sustained higher melody note.
@@ -353,7 +369,8 @@ function dropRightUnderHeldMelody(rhNotes) {
 }
 
 function pickChordVoices(notes, { keepTop, maxVoices, maxSpan }) {
-  const sorted = notes.slice().sort((a, b) => a.pitch - b.pitch || b.dur - a.dur)
+  // Stable pitch order keeps the earliest of equally long duplicate pitches.
+  const sorted = orderByPitch(notes)
   const unique = []
   for (const n of sorted) {
     const prev = unique[unique.length - 1]
@@ -387,28 +404,24 @@ function pickChordVoices(notes, { keepTop, maxVoices, maxSpan }) {
   return picked
 }
 
-function thinHand(handNotes, { keepTop, maxVoices, minGap, maxSpan }) {
-  const sorted = handNotes.slice().sort((a, b) => a.start - b.start || a.pitch - b.pitch)
-  // Merge consecutive notes within ONSET_CLUSTER_GAP so the final output never violates
-  // voice count or hand span under anchored 30 ms clustering (including fingering.js).
-  const groups = []
-  for (const n of sorted) {
-    const last = groups[groups.length - 1]
-    if (last && n.start - last.lastStart <= ONSET_CLUSTER_GAP + 1e-9) {
-      last.notes.push(n)
-      last.lastStart = Math.max(last.lastStart, n.start)
-    } else {
-      groups.push({ start: n.start, lastStart: n.start, notes: [n] })
-    }
-  }
+function thinHand(notes, options) {
+  const { minGap } = options
   const out = []
   let lastKeptStart = -Infinity
-  for (const g of groups) {
-    if (minGap > 0 && g.start - lastKeptStart < minGap - 1e-6) continue
-    const picked = pickChordVoices(g.notes, { keepTop, maxVoices, maxSpan })
-    if (!picked.length) continue
-    out.push(...picked)
-    lastKeptStart = picked[0].start
+  // Both hands arrive in onset order. Chain consecutive gaps here so even
+  // re-clustering the retained voices at a different anchor respects the limits.
+  for (let first = 0, end; first < notes.length; first = end) {
+    end = first + 1
+    while (end < notes.length && notes[end].start - notes[end - 1].start <= ONSET_CLUSTER_GAP + 1e-9) end++
+    if (minGap > 0 && notes[first].start - lastKeptStart < minGap - 1e-6) continue
+    if (end === first + 1) {
+      out.push(notes[first])
+      lastKeptStart = notes[first].start
+    } else {
+      const picked = pickChordVoices(notes.slice(first, end), options)
+      out.push(...picked)
+      lastKeptStart = picked[0].start
+    }
   }
   return out
 }
@@ -472,9 +485,8 @@ function foldPitchFallback(pitch, range) {
 
 function handPhrases(notes, hand) {
   const rawGroups = clusterOnsets(notes, ONSET_CLUSTER_GAP).map((cl) => {
-    const sorted = cl.notes.slice().sort((a, b) => a.pitch - b.pitch)
-    let maxEnd = 0
-    for (const n of sorted) maxEnd = Math.max(maxEnd, n.start + n.dur)
+    const sorted = orderByPitch(cl.notes)
+    const maxEnd = latestEnd(sorted)
     const anchor = hand === 'right' ? sorted[sorted.length - 1].pitch : sorted[0].pitch
     return { start: cl.start, maxEnd, notes: sorted, anchor }
   })
@@ -573,12 +585,12 @@ function transposeHandToRange(notes, hand, range) {
     for (const g of phrases[t]) {
       for (const n of g.notes) {
         const pitch = s === null ? foldPitchFallback(n.pitch, range) : n.pitch + 12 * s
-        shifted.push({ pitch, start: n.start, dur: n.dur, hand })
+        shifted.push({ pitch, start: n.start, dur: n.dur })
       }
     }
   }
-  shifted.sort((a, b) => a.start - b.start || a.pitch - b.pitch)
-  return mergeTrueOverlaps(shifted).map((n) => ({ ...n, hand }))
+  shifted.sort(byOnset)
+  return mergeTrueOverlaps(shifted)
 }
 
 // The right-hand phrases set the register ceiling. Keep each left-hand onset group together.
@@ -626,11 +638,11 @@ export function separateHands(left, right, range) {
         while (k < candidates.length && candidates[k].start + candidates[k].dur <= n.start + OVERLAP_EPS + 1e-9) k++
         nextAtPitch[pitch] = k
         if (k < candidates.length && candidates[k].start < n.start + n.dur - OVERLAP_EPS - 1e-9) continue
-        kept.push({ ...n, pitch })
+        kept.push({ pitch, start: n.start, dur: n.dur })
       }
     }
   }
-  kept.sort((a, b) => a.start - b.start || a.pitch - b.pitch)
+  kept.sort(byOnset)
   return mergeTrueOverlaps(kept)
 }
 
@@ -640,7 +652,7 @@ function shapeHandVelocity(notes, hand) {
   const out = []
   let prevEnd = -Infinity
   for (const g of groups) {
-    const sorted = g.notes.slice().sort((a, b) => a.pitch - b.pitch)
+    const sorted = orderByPitch(g.notes)
     const phraseStart = g.start - prevEnd >= 0.4
     let maxEnd = 0
     for (let i = 0; i < sorted.length; i++) {
@@ -668,10 +680,7 @@ export function arrange(rawNotes, opts = {}) {
   if (!cleaned.length) return []
 
   const clusters = clusterOnsets(cleaned, ONSET_CLUSTER_GAP)
-  const handed = assignHandsViterbi(clusters)
-
-  let rh = handed.filter((n) => n.hand === 'right').sort((a, b) => a.start - b.start || a.pitch - b.pitch)
-  let lh = handed.filter((n) => n.hand === 'left').sort((a, b) => a.start - b.start || a.pitch - b.pitch)
+  let { right: rh, left: lh } = assignHandsViterbi(clusters)
 
   const chugWindow = difficulty === 'full' ? 0.40 : 0.55
   lh = suppressLeftChugging(lh, chugWindow)

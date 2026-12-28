@@ -4,6 +4,44 @@ const CONTROLS = Object.freeze({
   30: 'flexLeft', 31: 'flexRight'
 })
 
+// These ports can share the piano's manufacturer. Neither is a keyboard or a
+// destination for key lights. Gesture ports and the physical pedal are separate.
+export function airwavePort(port) {
+  const label = [port?.manufacturer, port?.name].join(' ')
+  if (!/airwave/i.test(label)) return null
+  return /pedal/i.test(label) ? 'pedal' : 'expression'
+}
+
+// Only an explicitly enabled, connected Airwave pedal can contribute sustain.
+// Losing the port must let that pedal go even if no final CC64 arrived.
+export function createAirwavePedal(onSustain) {
+  let input = null, down = false
+  const change = (value) => {
+    if (down === value) return
+    down = value
+    onSustain(value)
+  }
+  const receive = (event) => {
+    const data = event.data
+    if (input?.state === 'disconnected' || !input || data?.length !== 3 ||
+        !Number.isInteger(data[0]) || data[0] < 0xb0 || data[0] > 0xbf || data[1] !== 64 ||
+        !Number.isInteger(data[2]) || data[2] < 0 || data[2] > 127) return
+    change(data[2] >= 64)
+  }
+  const state = () => { if (input?.state === 'disconnected') select(null) }
+  function select(port) {
+    if (port?.type !== 'input' || airwavePort(port) !== 'pedal' || port.state === 'disconnected') port = null
+    if (port === input) return
+    input?.removeEventListener('midimessage', receive)
+    input?.removeEventListener('statechange', state)
+    change(false)
+    input = port
+    input?.addEventListener('midimessage', receive)
+    input?.addEventListener('statechange', state)
+  }
+  return { select, release: () => change(false), active: () => !!input, dispose: () => select(null) }
+}
+
 export function decodeAirwave(data) {
   if (!data || data.length !== 3) return null
   const [status, cc, value] = data
@@ -62,7 +100,7 @@ export function createAirwave({ onExpression = () => {} } = {}) {
     getState: snapshot,
     consume,
     selectInput(port, pianoInputs = []) {
-      if (port && (!port.id || port.type !== 'input' ||
+      if (port && (!port.id || port.type !== 'input' || airwavePort(port) === 'pedal' ||
           pianoInputs.some((piano) => piano && piano.id === port.id))) {
         detach()
         status = 'input-conflict'

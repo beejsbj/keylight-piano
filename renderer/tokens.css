@@ -215,7 +215,7 @@ body::before {
     padding-top: 2px; transition: opacity var(--d-base) var(--ease-out), transform var(--d-base) var(--ease-out);
   }
   body:not([data-screen="play"]) #subtitle { display: none; }
-  body:not([data-screen="play"]):not(:has(#title:empty)) .screen:not(#screen-play) { padding-top: calc(var(--fs-display) * 1.1 + 14px); }
+  body:not([data-screen="play"]):not(:has(#title:empty)) .screen:not(#screen-play) { padding-top: calc(var(--page-title-height, var(--fs-display) * 1.1) + 14px); }
   body.scrolled:not([data-screen="play"]) #topbar { background: var(--glass); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); border-bottom-color: var(--line); }
   body.scrolled:not([data-screen="play"]) .titles {
     top: 0; left: calc(var(--gutter) + 52px); right: calc(var(--gutter) + 52px); height: var(--bar); padding: 0;

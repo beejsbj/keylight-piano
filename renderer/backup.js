@@ -23,6 +23,8 @@ export function restoreText(summary) {
   if (added.length) lines.push(`${songsText(added.length)} not on this device will be added.`)
   if (replaced.length) lines.push(`${songsText(replaced.length)} ${replaced.length === 1 ? 'differs' : 'differ'} from the copy on this device (${titles(replaced)}).`)
   const newer = replaced.filter((song) => song.localNewer)
+  const recordings = replaced.filter((song) => song.recordingChanged)
+  if (recordings.length) lines.push(`Choose Keep both to save both recordings of ${titles(recordings)}.`)
   if (newer.length) lines.push(`Edited on this device after the backup was made: ${titles(newer)}.`)
   if (storageChanged.length) lines.push(`${storageChanged.length} progress or settings ${storageChanged.length === 1 ? 'entry differs' : 'entries differ'} from this device.`)
   if (summary.progressNewer) lines.push('You have practised on this device since this backup was made.')
@@ -127,7 +129,7 @@ export const AUTO_BACKUP_MAX_BYTES = 64 * 1024 * 1024     // AutoBackup.swift / 
 const AUTO_BACKUP_CHUNK = 32768
 // settings and bookkeeping that say nothing about use: a page with only these has no progress worth saving (a fresh install
 // must not push a good backup out of the Files folder)
-const IDLE_KEYS = /^lumi\.(onboarded|settings|libview|libfilter|audioSafeBuffer|support|supportOfferSeen|courseOrder|betaNoticeSeen|importNotice\..*|jam\.draft)$/
+const IDLE_KEYS = /^lumi\.(onboarded|settings|libview|libfilter|libsort|audioSafeBuffer|support|supportOfferSeen|courseOrder|betaNoticeSeen|importNotice\..*|jam\.draft)$/
 function hasCourseProgress(raw) {
   const progress = parseProgress(raw)
   if (Object.values(progress.exams).some((exam) => exam.passed) || progress.unlocked.some((level) => level > 1) || placedAt(progress) > 1) return true

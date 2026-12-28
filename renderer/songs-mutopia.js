@@ -1,3 +1,7 @@
+import { midiScore } from './midi-score.js'
+import { MUTOPIA_BARS } from './songs-mutopia-bars.js'
+import { secondsAt } from './musicxml.js'
+
 // Solo piano and keyboard pieces, from beginner to virtuoso, from the Mutopia Project (https://www.mutopiaproject.org).
 // The compositions are in the public domain; each .mid is the work of its Mutopia typesetter and
 // carries that piece's Mutopia licence (Public Domain, CC BY or CC BY-SA), listed per piece below
@@ -283,6 +287,20 @@ export const MUTOPIA_SONGS = [
     licence: "Public Domain", typesetter: "Brian D. Rude", source: "https://www.mutopiaproject.org/cgibin/piece-info.cgi?id=794", mutopiaId: 794 },
 ]
 
+// Sheet music for a built-in MIDI piece, written from the file's own notes (midi-score.js). The song must have been loaded with
+// { ticks: true }. sheetBars, sheetBeats: its bar lines and beats in seconds, for the loop panel; song.bars stays empty, because guided practice keeps its
+// progress by the estimated bars these songs have always had. Call it before applyTempoScale.
+export function addMidiScore(song, id) {
+  const score = midiScore(song.ticks, MUTOPIA_BARS[id])
+  delete song.ticks
+  if (!score) return song
+  song.score = score
+  song.sheetBars = score.starts.map((b) => secondsAt(score.tempo, b))
+  song.sheetBeats = score.beats.map((b) => secondsAt(score.tempo, b))
+  song.sheetFirst = score.firstBar
+  return song
+}
+
 // Default performance tempo: many files sit at a flat default tempo, so each piece may carry a
 // tempoScale (multiplier on the file tempo; <1 slower) chosen from its typical performance length.
 // `long` marks a piece that may exceed 12 minutes. Reasoning per piece: docs/SONG-TEMPOS.md.
@@ -332,6 +350,8 @@ export function applyTempoScale(song, scale) {
   song.duration *= k
   song.tempo = Math.max(20, Math.min(400, song.tempo * scale))
   if (Array.isArray(song.bars)) song.bars = song.bars.map((t) => t * k)
+  for (const list of ['sheetBars', 'sheetBeats']) if (Array.isArray(song[list])) song[list] = song[list].map((t) => t * k)
+  if (song.score && Array.isArray(song.score.tempo)) song.score.tempo = song.score.tempo.map((t) => ({ ...t, bpm: t.bpm * scale }))
   return song
 }
 

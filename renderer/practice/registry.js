@@ -1,6 +1,6 @@
 // The Practice activity registry and the practice stats (pure: no DOM, storage, audio or clock).
 //
-// An activity is { id, title, blurb, kind, levels, makeItem(level, rng) }.
+// An activity is { id, title, blurb, line, kind, levels, makeItem(level, rng) }. line: the few words its row on the Practice tab has room for.
 //   kind 'exercise'  runs through the course's mountExercise (echo, rhythm, ear, sight). makeItem(level, rng)
 //                    returns an item of exactly the shape the course uses for that type, so the same
 //                    exercise screen, grading and validator apply. Levels run 1..levels, easiest first.
@@ -125,19 +125,19 @@ function sightItem(level, rng) {
 }
 
 /* ============================== the registry ============================== */
-const exercise = (id, title, blurb, makeItem, levels) => ({ id, title, blurb, kind: 'exercise', levels, makeItem })
-const screen = (id, title, blurb, extra = {}) => ({ id, title, blurb, kind: 'screen', levels: 0, ...extra })
+const exercise = (id, title, line, blurb, makeItem, levels) => ({ id, title, line, blurb, kind: 'exercise', levels, makeItem })
+const screen = (id, title, line, blurb, extra = {}) => ({ id, title, line, blurb, kind: 'screen', levels: 0, ...extra })
 
 export const ACTIVITIES = [
-  screen('playground', 'Playground', 'Play freely with any sound. No goals, no score.'),
-  exercise('ear', 'Ear training', 'Listen, then say what you heard: higher or lower, chords, intervals.', earItem, EAR_LADDER.length),
-  exercise('rhythm', 'Rhythm', 'Listen to the count, then tap the rhythm in time.', rhythmItem, RHYTHM_LADDER.length),
-  exercise('sight', 'Sight-reading', 'Read a short line of notes and play it, one note at a time.', sightItem, SIGHT_LADDER.length),
-  exercise('echo', 'Play it back', 'Hear a short phrase, then play it back from memory.', echoItem, ECHO_LADDER.length),
-  screen('toolbox', 'Scales & chords', 'Pick a key and practise its scales, chords and arpeggios.'),
-  screen('games', 'Games', 'Hit the notes in time and beat the pass mark.'),
-  screen('jam', 'Jam', 'Build a tune from loops: record drums, bass, chords and a lead, and layer them.'),
-  screen('metronome', 'Metronome', 'A steady click with an accent on beat one.', { panel: 'metronome' })
+  screen('playground', 'Playground', 'Play freely, no score', 'Play freely with any sound. No goals, no score.'),
+  exercise('ear', 'Ear training', 'Name the sound', 'Listen, then say what you heard: higher or lower, chords, intervals.', earItem, EAR_LADDER.length),
+  exercise('rhythm', 'Rhythm', 'Tap in time', 'Listen to the count, then tap the rhythm in time.', rhythmItem, RHYTHM_LADDER.length),
+  exercise('sight', 'Sight-reading', 'Read and play', 'Read a short line of notes and play it, one note at a time.', sightItem, SIGHT_LADDER.length),
+  exercise('echo', 'Play it back', 'Repeat a phrase', 'Hear a short phrase, then play it back from memory.', echoItem, ECHO_LADDER.length),
+  screen('toolbox', 'Scales & chords', 'Pick a key and play through it', 'Pick a key and practise its scales, chords and arpeggios.'),
+  screen('games', 'Games', 'Hit the notes in time', 'Hit the notes in time and beat the pass mark.'),
+  screen('jam', 'Jam', 'Build a tune from loops', 'Build a tune from loops: record drums, bass, chords and a lead, and layer them.'),
+  screen('metronome', 'Metronome', 'A steady click', 'A steady click with an accent on beat one.', { panel: 'metronome' })
 ]
 export const getActivity = (id) => ACTIVITIES.find((a) => a.id === id) || null
 export const isExercise = (a) => !!a && a.kind === 'exercise'

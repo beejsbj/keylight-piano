@@ -25,7 +25,7 @@ const cut = (from, to) => {
   const lights = await load('renderer/lights.js')
   const { noteColor } = await load('renderer/views.js')
   const { Player } = await load('renderer/player.js')
-  const { isHit } = await load('renderer/scoring.js')
+  const { isHit } = await load('renderer/scoring.js'), { timeUntil } = await load('renderer/player.js')
   const { fakeClock, paletteState } = await load('scripts/partykeys-upstream/midi-light-helpers.mjs')
 
   // ---------------------------------------------------------------------------------------------------------
@@ -57,7 +57,7 @@ const cut = (from, to) => {
     console: { log() {} }, performance: { now: () => clock.now() }, document: { hidden: false },
     setTimeout: (fn, ms) => clock.clock.set(fn, ms), clearTimeout: (id) => clock.clock.clear(id),
     partyProfileFor: party.partyProfileFor, planParty: party.planParty,
-    noteColor: (note, view) => noteColor(note, view, true), isHit,
+    noteColor: (note, view) => noteColor(note, view, true), isHit, timeUntil,
     createPartyLights: (opts) => party.createPartyLights({ ...opts, clock: clock.clock }),   // production code, a fake clock
     clearLights: lights.clearLights, noteBursts: lights.noteBursts, velocityForColour: lights.velocityForColour,
     Array, Map, Set, Number, Math, JSON, Uint8Array, Error
@@ -84,6 +84,7 @@ const cut = (from, to) => {
     const letGoAt = new Map()
     let kbOctave = 0, kbSetAt = 0, rawLogged = 0, quiz = null, quizHints = [], jamLit = new Set()
     let jamSink = null
+    const IS_NATIVE_HOST = false
     const pair = { side: [0, 1], low: [48, 48] }
     const pageLights = { gaveUp: false }
     const blockLinks = new Map()
@@ -259,6 +260,10 @@ const cut = (from, to) => {
       assert.deepEqual([level(c, 60), level(c, 64)], ['dark', 'press'])
       c.noteOn(64)
       assert.deepEqual([level(c, 60), level(c, 64)], ['dark', 'dark'], 'a finished chord does not light up again when the song goes on')
+      // round a loop: the first note was played this time, and the next round asks for it again (Astra recheck)
+      const again = start('PRACTISE', [60, 64].map((pitch, i) => ({ ...seq[0], pitch, start: i, dur: 0.4 }))); again.setLoop(0, 2, true)
+      at(again, 0.01, 60); again.noteOn(60); assert.equal(level(again, 60), 'dark'); at(again, 1.02, 64); const from = t; again.noteOn(64)
+      assert.deepEqual([at(again, from + 0.3, 60), at(again, from + 0.75, 60)], [0.09, 0.22], 'the loop starts again soon: its first key shows as coming up')
       const l = start('WATCH')
       assert.equal(at(l, 1.5, 64), 'press', 'Watch: a sounding note is lit')
       assert.equal(at(l, 1.9, 64), 0.22, 'Watch: it dips just before the same key is struck again')

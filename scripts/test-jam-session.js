@@ -624,6 +624,9 @@ async function main() {
     // a store that throws, or has no remove, never breaks a take
     const bad = S.createDraftKeeper({ session: s, store: { set() { throw new Error('full') } }, beat: () => beat })
     assert.equal(bad.write(), false)
+    const blocked = S.createDraftKeeper({ session: s, store: { set: () => false }, beat: () => beat })
+    assert.equal(blocked.write(), false)
+    assert.equal(blocked.written, false)
     const noRemove = S.createDraftKeeper({ session: s, store: { set() {} }, beat: () => beat })
     assert.equal(noRemove.write(), true)
     noRemove.clear()

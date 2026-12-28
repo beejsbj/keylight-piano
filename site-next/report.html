@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Report a bug | Keylight</title>
+<link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<meta name="description" content="Tell Keylight support what happened. Write a private email, copy the report or save it as a text file.">
+<meta name="theme-color" content="#0b0b0d">
+<link rel="canonical" href="https://keylightpiano.app/report">
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="help.css">
+<script type="module" src="report-form.js"></script>
+</head>
+<body class="help-page">
+<a class="skip" href="#main">Skip to content</a>
+<header class="nav">
+  <div class="wrap nav-inner">
+    <a class="brand" href="index.html"><svg viewBox="0 0 28 28" aria-hidden="true"><rect x="2" y="4" width="6" height="20" rx="2"/><rect x="11" y="4" width="6" height="20" rx="2" class="lit"/><rect x="20" y="4" width="6" height="20" rx="2"/></svg>Keylight</a>
+    <nav aria-label="Help"><a href="community.html">Discord</a></nav>
+  </div>
+</header>
+<main id="main" class="wrap">
+  <h1>Report a bug</h1>
+  <div class="report-fields" id="webReport" hidden>
+    <p class="help-intro">Describe the problem here, then review and send it in your email app.</p>
+    <label for="bugPlatform">Where did it happen?</label>
+    <select id="bugPlatform">
+      <option value="">Choose a platform (optional)</option>
+      <option>iPhone</option><option>iPad</option><option>Mac</option>
+      <option>Windows</option><option>Android</option><option>Website</option>
+    </select>
+    <label for="bugMessage">What happened?</label>
+    <p id="bugHint">Include the steps and what you expected. Leave out personal details.</p>
+    <textarea id="bugMessage" rows="5" dir="auto" required aria-describedby="bugHint bugStatus" autocomplete="off"></textarea>
+    <div id="bugDetails" hidden></div>
+    <p id="bugPaste" hidden>Copy the full text first, then paste it into your email. This message can’t be filled in automatically.</p>
+    <div id="bugManual" hidden><label for="bugFull">Full report</label><textarea id="bugFull" rows="3" readonly dir="auto"></textarea></div>
+    <div class="report-actions">
+      <button class="btn" type="button" id="bugEmail">Open email</button>
+      <button class="btn btn-outline" type="button" id="bugCopy">Copy report</button>
+      <button class="btn btn-outline" type="button" id="bugSave">Save report</button>
+    </div>
+    <p id="bugStatus" role="status" aria-atomic="true"></p>
+  </div>
+  <p class="help-note">You can email <a href="mailto:support@keylightpiano.app">support@keylightpiano.app</a>. Support receives your email address when you send the message. This page doesn’t upload your draft.</p>
+</main>
+<footer class="foot">
+  <div class="wrap foot-links">
+    <a href="iphone.html">iPhone and iPad help</a>
+    <a href="guide.html">Guide</a>
+    <a href="privacy.html">Privacy</a>
+  </div>
+</footer>
+</body>
+</html>

@@ -50,5 +50,7 @@ export const SONG_SECONDS = {
   'mutopia/mutopia-352-winners.mid': 202, 'mutopia/mutopia-335-peacherine.mid': 133, 'mutopia/mutopia-482-solace.mid': 246,
   'mutopia/mutopia-467-sugar-cane.mid': 173, 'mutopia/mutopia-758-ungarische.mid': 163, 'mutopia/mutopia-1193-schubertf-d899-3-impromptu.mid': 354,
   'mutopia/mutopia-1744-liederohneworte_-_op85_no1.mid': 100, 'mutopia/mutopia-1679-lieder-ohne-worte-venetianisches-gondellied-op19-no6.mid': 138, 'mutopia/mutopia-1628-7-mountaineerssong.mid': 150,
-  'mutopia/mutopia-246-02-lamortdase.mid': 216, 'mutopia/mutopia-898-rumores_de_la-caleta.mid': 262, 'mutopia/mutopia-794-waltz-op39-15.mid': 68
+  'mutopia/mutopia-246-02-lamortdase.mid': 216, 'mutopia/mutopia-898-rumores_de_la-caleta.mid': 262, 'mutopia/mutopia-794-waltz-op39-15.mid': 68,
+  'original-paper-boat-morning.xml': 76, 'original-last-bus-light-rain.xml': 80, 'original-lantern-waltz.xml': 46,
+  'original-arcade-at-dusk.xml': 53, 'original-snow-on-the-platform.xml': 69, 'original-kettle-blues.xml': 55
 }

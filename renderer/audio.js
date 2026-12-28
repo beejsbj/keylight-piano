@@ -1,4 +1,5 @@
 // Web Audio: expressive MPE instrument engine, metronome click, backing player
+import { resumeAudioIfAllowed } from './audio-recovery.js'
 import { Voice, INSTRUMENTS, prepareInstrument } from './instruments.js'
 import { loadPiano, pianoStatus } from './sampler.js'
 import { createFx } from './jam/fx.js'
@@ -77,7 +78,7 @@ const SAFE_BUFFER_KEY = 'lumi.audioSafeBuffer'
 const safeBuffer = () => { try { return localStorage.getItem(SAFE_BUFFER_KEY) === '1' } catch (_e) { return false } }
 
 export function initAudio() {
-  if (ctx) { if (ctx.state === 'suspended') ctx.resume(); return ctx }
+  if (ctx) { resumeAudioIfAllowed(ctx); return ctx }
   // no sampleRate option: the context runs at the device's own rate (no resampling)
   ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: safeBuffer() ? 'interactive' : LOW_LATENCY })
   const out = buildOutputChain(ctx, volume)
@@ -174,7 +175,7 @@ export const instrumentList = () => INSTRUMENTS
 export function setBendRange(semis) { bendRangeSemis = semis }
 
 // Keys let go while the sustain pedal is down keep ringing until the pedal comes up.
-let pedalDown = false
+const pedals = new Set()
 const pedalled = new Map()
 const MAX_VOICES = 40
 
@@ -202,16 +203,17 @@ export function noteOff(pitch, channel = 0) {
   const entry = voices.get(k)
   if (!entry) return
   voices.delete(k)
-  if (pedalDown) pedalled.set(k, entry)
+  if (pedals.size) pedalled.set(k, entry)
   else entry.voice.release()
 }
-export function setSustain(down) {
-  pedalDown = !!down
-  if (pedalDown) return
+export function setSustain(down, source = 'keyboard') {
+  if (down) pedals.add(source)
+  else pedals.delete(source)
+  if (pedals.size) return
   for (const e of pedalled.values()) e.voice.release()
   pedalled.clear()
 }
-export const sustainDown = () => pedalDown
+export const sustainDown = () => pedals.size > 0
 export function setBend(channel, semitones) {
   for (const e of voices.values()) if (e.channel === channel) e.voice.setBend(semitones)
 }
@@ -260,10 +262,13 @@ export function cancelScheduled() {
   scheduled.clear()
 }
 
-export function stopAll() {
+export function stopAll(channel = null) {
   for (const m of [voices, pedalled]) {
-    for (const e of m.values()) e.voice.release(0.05)
-    m.clear()
+    for (const [key, e] of m) {
+      if (channel !== null && e.channel !== channel) continue
+      e.voice.release(0.05)
+      m.delete(key)
+    }
   }
 }
 
@@ -280,6 +285,7 @@ export function click(accent = false, when = null) {
   const g = new GainNode(ctx, { gain: 0 })
   g.gain.setValueAtTime(CLICK_LEVEL, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.05)
   o.connect(g).connect(synthIn); o.start(t); o.stop(t + 0.06)
+  o.at = t
   clicks.add(o); o.onended = () => clicks.delete(o)
 }
 // Silence queued clicks (a count-in or a rhythm exercise stopped part way).
@@ -288,6 +294,16 @@ export const pendingClicks = () => clicks.size
 export function cancelClicks() {
   for (const o of [...clicks]) { try { o.stop() } catch { /* already ended */ } try { o.disconnect() } catch { /* ok */ } }
   clicks.clear()
+}
+// Only the ones that have not started: the song's sound queue is about to be filled again (scheduler.js), so they would double.
+export function cancelQueuedClicks() {
+  if (!ctx) return
+  for (const o of [...clicks]) {
+    if (o.at <= ctx.currentTime) continue
+    try { o.stop() } catch { /* already ended */ }
+    try { o.disconnect() } catch { /* ok */ }
+    clicks.delete(o)
+  }
 }
 
 // ---------- take recording ----------
@@ -484,7 +500,7 @@ export const hasRecording = () => !!rec
 
 // Play from song position `offset` at `rate`, starting at audio-clock time `when`
 // (in the future during a count-in), and stop at song position `until`.
-export function playRecording(offset, rate, when, until = null) {
+export function playRecording(offset, rate, when, until = null, keepPlaying = false) {
   if (!rec || !ctx) return
   clearRecTimers()
   const el = rec.el
@@ -492,8 +508,12 @@ export function playRecording(offset, rate, when, until = null) {
   const start = () => {
     const late = Math.max(0, ctx.currentTime - when) * rate
     const from = Math.max(0, offset + late)
-    el.currentTime = from
-    el.play().catch(() => {})
+    // Completing a Wait chord early moves the stop timer, not the sound. If the
+    // old timer already fired before the next frame, catch up to the song clock.
+    if (!keepPlaying || el.paused) {
+      el.currentTime = from
+      el.play().catch(() => {})
+    }
     if (until != null && Number.isFinite(until)) recTimers.push(setTimeout(() => el.pause(), Math.max(0, (until - from) / rate) * 1000))
   }
   const delay = (when - ctx.currentTime) * 1000

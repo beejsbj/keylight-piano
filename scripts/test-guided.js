@@ -62,7 +62,7 @@ function makeDocument() {
   doc.querySelector = (s) => doc.body.querySelector(s)
   doc.getElementById = (id) => doc.body.all().find((n) => n.id === id) || null
   const app = doc.createElement('div'); app.id = 'app'
-  const bar = doc.createElement('div'); bar.className = 'player-bottom'
+  const bar = doc.createElement('div'); bar.className = 'top-actions'
   app.appendChild(bar)
   const results = doc.createElement('div'); results.id = 'results'
   const actions = doc.createElement('div'); actions.className = 'results-actions'
@@ -414,6 +414,7 @@ const test = (name, fn) => tests.push({ name, fn })
 
   test('song text is shown as text, and destroy removes everything it added', () => {
     const h = rig(G, Player, eightBars(normalise, { title: '<img src=x onerror=alert(1)>' }))
+    assert.equal(h.doc.querySelector('.top-actions .guided-btn')?.textContent, 'Guided practice', 'its button is in the top bar')
     h.guided.open()
     assert.equal(byClass(h.doc.body, 'guided-title')[0].textContent, '<img src=x onerror=alert(1)>')
     h.guided.destroy()
@@ -542,6 +543,23 @@ const test = (name, fn) => tests.push({ name, fn })
     button(h, 'Delete')[0].click()
     assert.equal(h.store.map.has('lumi.bookmarks.Test song'), false, 'an empty list is removed, not stored')
     assert.deepEqual(markNames(h), [])
+  })
+
+  test('a failed bookmark save or removal leaves the name and list intact', () => {
+    const h = rig(G, Player, eightBars(normalise))
+    h.guided.open()
+    const set = h.store.set
+    h.store.set = () => false
+    saveMark(h, 'Try again')
+    assert.match(text(h.guided.root, 'guided-bm-msg')[0], /could not save/i)
+    assert.equal(nameInput(h).value, 'Try again')
+    assert.deepEqual(markNames(h), [])
+    h.store.set = set
+    saveMark(h, 'Try again')
+    h.store.remove = () => false
+    button(h, 'Delete')[0].click()
+    assert.match(text(h.guided.root, 'guided-bm-msg')[0], /could not delete/i)
+    assert.deepEqual(markNames(h), ['Try again'])
   })
 
   test('at most 20 bookmarks per song, with a plain message', () => {

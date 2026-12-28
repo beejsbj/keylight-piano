@@ -7,6 +7,8 @@ async function storageFailures() {
   const failures = [], messages = [], notices = new Map()
   let readError = true, saves = 0
   const context = vm.createContext({
+    BackupError: (await import('../renderer/backup.js')).BackupError,
+    validStoredValue: (await import('../renderer/storage-validation.js')).validStoredValue,
     recordDiagnosticFailure: (...args) => failures.push(args), status: (message) => messages.push(message),
     $: (id) => {
       if (!notices.has(id)) notices.set(id, { textContent: '', classList: { add() {}, remove() {}, toggle() {} } })
@@ -43,10 +45,53 @@ async function storageFailures() {
   await run('saveImported({ id: "saved" })')
   assert.equal(saves, 2)
   assert.deepEqual(failures.map((failure) => failure[1]), ['Read settings or progress', 'Read saved songs', 'Save settings or progress'])
+  const raw = new Map([['lumi.recent', '{}'], ['lumi.days', 'null'], ['lumi.fav.x', '"yes"']])
+  context.localStorage.getItem = (key) => raw.get(key) ?? null
+  context.localStorage.setItem = (key, value) => raw.set(key, value)
+  context.localStorage.removeItem = (key) => raw.delete(key)
+  assert.equal(run('store.get("lumi.recent", []).length'), 0)
+  assert.equal(run('Object.keys(store.get("lumi.days", {})).length'), 0)
+  assert.equal(run('store.get("lumi.fav.x", false)'), false)
+  assert.equal(run('store.set("lumi.recent", [])'), false)
+  assert.equal(run('store.remove("lumi.days")'), false)
+  assert.equal(raw.get('lumi.recent'), '{}')
+  assert.equal(raw.get('lumi.days'), 'null')
+  raw.set('lumi.days', '{"today":123}')
+  assert.equal(run('store.get("lumi.days", {}).today'), 123)
+  assert.equal(run('store.set("lumi.days", { today: 456 })'), true)
+  assert.equal(run('store.remove("lumi.days")'), true)
+  assert.equal(raw.has('lumi.days'), false)
+
+  // Hold a read open until deletion has been queued. Saving the edit must not recreate the song.
+  const calls = []
+  let release, started
+  const read = new Promise((ok) => { started = ok })
+  const gate = new Promise((ok) => { release = ok })
+  let song = { id: 'song' }
+  context.dbGetSong = async () => { const result = song; started(); await gate; return result }
+  context.dbSaveSong = async (value) => { calls.push('edit'); song = value; return value }
+  context.dbDeleteSong = async () => { calls.push('delete'); song = null }
+  const edit = run('updateStoredSong("song", old => ({ ...old, title: "edited" }))')
+  await read
+  const remove = run('deleteImported("song")')
+  release()
+  await Promise.all([edit, remove])
+  assert.deepEqual(calls, ['edit', 'delete'])
+  assert.equal(song, null)
+  await assert.rejects(run('updateStoredSong("song", old => old)'), /removed/)
+  assert.equal(run('songUpdates.size'), 0)
 }
 
 async function main() {
   const { diagnosticReport, mountDiagnostics } = await import('../renderer/diagnostics.js')
+  const personal = diagnosticReport({
+    inputs: [{ name: "Jane Doe's iPad", state: 'connected' }],
+    keyboard: 'Piano serial number: ABCD123456',
+    nativeLog: [{ message: 'Cannot open /Users/TestOwner/Desktop/secret.mid for listener@example.org' }],
+    failures: [{ detail: 'Disconnected 10:11:12:ab:cd:ef' }]
+  })
+  assert.doesNotMatch(personal, /Jane|Doe|ABCD123456|TestOwner|secret\.mid|listener@example|10:11:12:ab:cd:ef/i)
+  assert.match(personal, /iPad.*connected/)
   const report = diagnosticReport({
     version: '0.3.0', platform: 'Windows', midiAvailable: true,
     inputs: [{ name: 'Keyboard', state: 'connected', serial: 'secret-serial' }], outputs: [],

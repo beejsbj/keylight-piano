@@ -1,9 +1,10 @@
 /* Player HUD and results (docs/DESIGN-DIRECTION.md 4.8 / 4.9, Stage 6). Linked after tokens.css, so it wins ties with glass.css,
    responsive.css and touch.css. Behaviour (auto-hide, More sheet, speed list, scrubbing) is player-hud.js.
 
-   Layout: the stage fills the screen. The top bar (back, title, speed, Hands, View, Loop, More) floats over the top of the stage and
-   fades after ~3 s of playing; the bottom bar (play, scrubber, time) stays in flow so the canvas never resizes, and shrinks to a
-   2px progress line while idle. Every other control lives in the More sheet. "compact" = narrow window or a phone on its side. */
+   Layout: the stage fills the screen. The top bar (back, title, View, Guided practice, More) floats over the top of the stage and fades
+   after ~3 s of playing. What you touch while playing is under the keys, in two rows: the position (play, the song bar by bar, the
+   time) and how you play it (speed, hands, loop). A short screen (a phone on its side) puts both in one row, which steps aside to a
+   2px progress line while idle; on taller screens the rows stay, so nothing jumps. Every other control lives in the More sheet. */
 
 body[data-screen="play"] #app { position: relative; }
 
@@ -12,8 +13,13 @@ body[data-screen="play"] {
   --sheet-inset: 0px;
   --sheet-top: calc(50px + max(0px, (var(--ts, 1) - 1) * 28px) + var(--sheet-inset));
   --sheet-staff: 152px;
-  --sheet-h: calc(var(--sheet-top) + var(--sheet-staff) + 14px);
+  --sheet-note: 0px;
+  --sheet-h: calc(var(--sheet-top) + var(--sheet-staff) + 14px + var(--sheet-note));
 }
+/* A score made from a MIDI file says so on a line of its own under the staff. The room stays while the song plays, so the
+   stage never resizes. */
+body[data-screen="play"]:has(#sheetStrip.is-made) { --sheet-note: calc(20px * var(--ts, 1)); }
+body[data-screen="play"] .sheet-strip.is-made > .sheet-music { bottom: calc(14px + var(--sheet-note)); }
 /* In the sidebar grid the top bar starts inside the safe-area padding, just like the strip. */
 @media (min-width: 700px), (max-height: 600px) and (orientation: landscape) {
   body[data-screen="play"] { --sheet-inset: max(0px, var(--sat, 0px) - 6px); }
@@ -30,8 +36,26 @@ body[data-screen="play"] {
 body[data-screen="play"] #screen-play { padding: 0; }
 body[data-screen="play"] .canvas-wrap { margin: 0; border: 0; border-radius: 0; box-shadow: none; }
 body[data-screen="play"] .sheet-strip { margin: 0; }
+/* The staff can extend a stroke below the SVG viewBox. The outer strip clips the
+   scrolling line. Keep its playhead and the score clear of the title and hint. */
+body[data-screen="play"] .sheet-music svg { overflow: visible; }
+body[data-screen="play"] .sheet-head { top: var(--sheet-top); }
+/* The hint keeps its last measured height while hidden during playback.
+   The strip starts below the safe area, the fixed hint starts at the window. */
+body[data-screen="play"] .sheet-strip.sheet-only {
+  --notation-top: calc(var(--hint-top) - var(--strip-inset, 0px) + var(--hint-height, 52px));
+}
+html.ios #screen-play { --strip-inset: var(--sat); }
+body[data-screen="play"] .sheet-only > .sheet-head { top: var(--notation-top); }
+body[data-screen="play"] .sheet-strip.sheet-only > .sheet-music {
+  top: calc(50% + (var(--notation-top) - var(--sheet-note)) / 2); bottom: auto; translate: 0 -50%;
+}
 body[data-screen="play"] #screen-play:not(.sheet-only) .sheet-strip { height: var(--sheet-h); }
 body[data-screen="play"] #screen-play:not(.sheet-only) .sheet-music { top: var(--sheet-top); }   /* the top bar floats over the band above the staff */
+/* one quiet line under the staff: where the page comes from, or that it is being drawn */
+.sheet-note { position: absolute; left: 50%; bottom: 13px; z-index: 1; width: max-content; max-width: calc(100% - 24px); margin: 0; padding: 0 10px; transform: translateX(-50%); border-radius: 8px; background: var(--surface); color: var(--muted); font-size: var(--fs-caption); line-height: 1.35; text-align: center; text-wrap: balance; pointer-events: none; }
+.sheet-note[hidden] { display: none; }
+.sheet-note.is-busy { bottom: auto; top: 50%; padding: 6px 14px; color: var(--text); }
 body[data-screen="play"]:has(#sheetStrip:not(.hidden):not(.sheet-only)) .toast { top: calc(var(--sat, 0px) + var(--sheet-h) + 12px); }
 /* The camera preview starts 64px into the stage and is up to 135px high. */
 body[data-screen="play"]:has(#sheetStrip:not(.hidden):not(.sheet-only)):has(#camPip:not(.hidden)) .toast { top: calc(var(--sat, 0px) + var(--sheet-h) + 211px); }
@@ -91,7 +115,7 @@ body[data-screen="play"] .speed-track button:hover { color: var(--text); }
 body[data-screen="play"] .speed-track button.on { background: var(--surface-3); color: var(--text); font-weight: 650; box-shadow: 0 0 0 1px var(--line-strong); }
 @media (pointer: coarse) { body[data-screen="play"] .speed-track button { min-height: 44px; height: 44px; } }
 
-/* compact: one chip showing the speed, the four choices in a list under it */
+/* compact: one chip showing the speed, the four choices in a list over it */
 body[data-screen="play"] .speed-track.compact { min-width: 92px; padding: 0; background: rgba(255, 255, 255, 0.1); }
 body[data-screen="play"] .speed-track.compact button:not(.on) { display: none; }
 body[data-screen="play"] .speed-track.compact button.on {
@@ -106,20 +130,23 @@ body[data-screen="play"] .speed-track.compact button.on::after, body[data-screen
 }
 body[data-screen="play"] .speed-track.compact:not(:has(button.on))::after { position: absolute; }
 body[data-screen="play"] .speed-track.compact.open {
-  position: absolute; left: 0; top: 0; z-index: 8; flex-direction: column; align-items: stretch; gap: 0; width: 184px; padding: 6px;
+  position: absolute; left: 0; bottom: 0; z-index: 8; flex-direction: column; align-items: stretch; gap: 0; width: 184px; padding: 6px;
   background: var(--surface-2); border-radius: var(--r-md); box-shadow: var(--e3);
 }
 body[data-screen="play"] .speed-track.compact.open::before, body[data-screen="play"] .speed-track.compact.open::after { display: none; }
 body[data-screen="play"] .speed-track.compact.open button { display: flex; align-items: center; width: 100%; height: 46px; padding: 0 14px; justify-content: flex-start; border-radius: 10px; font-size: calc(var(--fs-body) * .94); background: none; box-shadow: none; color: var(--text); }
 body[data-screen="play"] .speed-track.compact.open button::after { display: none; }
 body[data-screen="play"] .speed-track.compact.open button.on { background: var(--accent-soft); color: var(--accent); font-weight: 650; }
-body[data-screen="play"] .top-center:has(.speed-track.compact) { min-width: 92px; }
+body[data-screen="play"] .speed-slot { position: relative; flex: none; }
+body[data-screen="play"] .speed-slot:has(.speed-track.compact) { min-width: 86px; min-height: 44px; }
 
-/* ---------------------------------------------------------------- tools: Hands / View / Loop in the bar, the rest in More */
+/* ---------------------------------------------------------------- tools: View and Guided practice in the bar, the rest in More */
 body[data-screen="play"] .hud-actions.play-only { display: contents !important; }
-body[data-screen="play"]:not(.hud-more) .hud-actions > :not(#btnHands):not(#btnView):not(#btnLoop) { display: none !important; }
-/* a bar too narrow for even the back button (player-hud.js fitBar): Loop, then View, are only in More */
-body[data-screen="play"].hud-tight-1:not(.hud-more) #btnLoop, body[data-screen="play"].hud-tight-2:not(.hud-more) #btnView { display: none !important; }
+body[data-screen="play"]:not(.hud-more) .hud-actions > :not(#btnView) { display: none !important; }
+/* a bar too narrow for even the back button (player-hud.js fitBar): Guided practice is its icon, then View is only in More */
+body[data-screen="play"].hud-tight-1 #topbar .guided-btn { width: 44px; padding: 0; }
+body[data-screen="play"].hud-tight-1 #topbar .guided-btn .lbl { display: none; }
+body[data-screen="play"].hud-tight-2:not(.hud-more) #btnView { display: none !important; }
 body[data-screen="play"] .hud-actions > .hidden { display: none !important; }
 body[data-screen="play"] #hudMore {
   order: 9; display: inline-flex !important; align-items: center; justify-content: center;
@@ -130,6 +157,8 @@ body[data-screen="play"] .hudbtn {
   display: inline-flex; flex-direction: row; align-items: center; justify-content: center; gap: 6px; width: 44px; min-width: 44px; height: 44px; padding: 0;
   border: 0; border-radius: 14px; background: rgba(255, 255, 255, 0.1); box-shadow: none; color: var(--text);
 }
+/* a phone upright: View waits in More, as it always has (the title needs the room) */
+@media (max-width: 699px) and (min-height: 521px) { body[data-screen="play"]:not(.hud-more) #btnView { display: none !important; } }
 body[data-screen="play"] .hudbtn:hover { background: rgba(255, 255, 255, 0.16); }
 body[data-screen="play"] .hudbtn svg { width: 22px; height: 22px; flex: none; }
 body[data-screen="play"] .hudbtn .lbl { display: none; color: var(--text); font-size: calc(var(--fs-caption) * 1.04); font-weight: 550; line-height: 1; }
@@ -138,9 +167,14 @@ body[data-screen="play"] .hudbtn.on .lbl { color: var(--accent); }
 body[data-screen="play"] #btnView[aria-expanded="true"] { background: rgba(255, 255, 255, 0.18); }
 /* room for the words on a wide window */
 @media (min-width: 700px) and (min-height: 521px) {
-  body[data-screen="play"] #btnHands, body[data-screen="play"] #btnView, body[data-screen="play"] #btnLoop { width: auto; padding: 0 13px 0 11px; }
-  body[data-screen="play"] #btnHands .lbl, body[data-screen="play"] #btnView .lbl, body[data-screen="play"] #btnLoop .lbl { display: block; }
+  body[data-screen="play"] #btnView, body[data-screen="play"] .guided-btn { width: auto; padding: 0 13px 0 11px; }
+  body[data-screen="play"] #btnView .lbl, body[data-screen="play"] .guided-btn .lbl { display: block; }
 }
+body[data-screen="play"] .guided-btn { order: 8; flex: none; }
+/* The player and its course can survive Back. The shared header must not
+   expose their Guided practice button over Songs or the other screens. */
+body:not([data-screen="play"]) .guided-btn,
+body[data-screen="play"].freeplay .guided-btn { display: none; }
 
 /* the More sheet: the same group, lifted to the bottom of the screen */
 .hud-sheet-head { display: none; }
@@ -152,40 +186,96 @@ body[data-screen="play"].hud-more #topbar { z-index: 50; opacity: 1; transform: 
 body[data-screen="play"].hud-more #topbar > :not(.top-actions) { visibility: hidden; }
 body[data-screen="play"].hud-more .top-actions > :not(.hud-actions) { visibility: hidden; }
 body[data-screen="play"].hud-more .hud-actions.play-only {
-  display: grid !important; position: fixed; z-index: 51; left: 0; right: 0; bottom: 0; margin-inline: auto; width: min(600px, calc(100% - var(--sal) - var(--sar)));
-  grid-template-columns: repeat(auto-fill, minmax(116px, 1fr)); gap: 8px; padding: 14px 16px calc(var(--sab) + 16px);
+  display: grid !important; position: fixed; z-index: 51; left: var(--sal); right: var(--sar); bottom: 0; margin-inline: auto;
+  min-width: 0; width: min(600px, calc(100% - var(--sal) - var(--sar)));
+  grid-template-columns: repeat(auto-fill, minmax(min(116px, (100% - 8px) / 2), 1fr)); gap: 8px; padding: 0 16px calc(var(--sab) + 16px);
   max-height: calc(100dvh - max(var(--sat), 12px) - 8px); overflow-y: auto; overscroll-behavior: contain;
+  scroll-padding-top: 66px;
   background: var(--surface); border-radius: var(--r-lg) var(--r-lg) 0 0; box-shadow: var(--e3); pointer-events: auto;
   animation: hudSheet var(--d-slow) var(--ease-sheet) both;
 }
 body[data-screen="play"].hud-more .hud-actions > * { pointer-events: auto; visibility: visible; }
-body[data-screen="play"].hud-more .hud-sheet-head { display: flex; grid-column: 1 / -1; align-items: center; justify-content: space-between; min-height: 40px; }
+body[data-screen="play"].hud-more .hud-sheet-head {
+  display: flex; grid-column: 1 / -1; align-items: center; justify-content: space-between; min-height: 44px;
+  position: sticky; top: 0; z-index: 1; background: var(--surface);
+  margin-inline: -16px; padding: 10px 16px 4px;
+}
 body[data-screen="play"].hud-more .hud-sheet-head b { font-size: var(--fs-headline); font-weight: 650; }
 body[data-screen="play"].hud-more .hud-sheet-head .link { height: 44px; padding: 0 4px; }
 body[data-screen="play"].hud-more .hud-actions .hudbtn {
-  flex-direction: column; justify-content: center; gap: 6px; width: 100%; height: 68px; padding: 8px 4px; background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line);
+  flex-direction: column; justify-content: center; gap: 6px; width: 100%; height: auto; min-height: 68px; padding: 8px 4px; background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line);
 }
-body[data-screen="play"].hud-more .hud-actions .hudbtn .lbl { display: block; max-width: 100%; font-size: var(--fs-caption); font-weight: 500; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+body[data-screen="play"].hud-more .hud-actions .hudbtn .lbl { display: block; max-width: 100%; font-size: var(--fs-caption); line-height: 1.15; font-weight: 500; color: var(--muted); white-space: normal; text-wrap: balance; overflow-wrap: anywhere; }
 body[data-screen="play"].hud-more .hud-actions .hudbtn.on { background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent-line); }
 body[data-screen="play"].hud-more .hud-actions .hudbtn.on .lbl { color: var(--accent); }
 body[data-screen="play"].hud-more .hud-actions .hudbtn:disabled { opacity: .45; }
-body[data-screen="play"].hud-more .hud-actions .instrument-picker { position: relative; }
-body[data-screen="play"].hud-more .hud-actions .instrument-picker select { width: 100%; height: 24px; padding: 0 2px; font-size: var(--fs-caption); color: var(--muted); text-align: center; text-align-last: center; }
+.hud-setting { display: inline-flex; align-items: center; justify-content: center; gap: 5px; }
+body:not(.hud-more) .hud-setting span { display: none; }
+body[data-screen="play"].hud-more .hud-setting, .hud-octave .oct-range {
+  font-size: var(--fs-caption); font-weight: 600; line-height: 1.2; white-space: normal; max-width: 100%;
+}
+body[data-screen="play"].hud-more .hud-setting svg { width: 18px; height: 18px; }
+body[data-screen="play"].hud-more .hud-actions .instrument-picker { position: relative; gap: 0; padding-block: 6px 0; }
+body[data-screen="play"].hud-more .hud-actions .instrument-picker select { width: 100%; height: 44px; padding: 0 2px; font-size: var(--fs-caption); color: var(--muted); text-align: center; text-align-last: center; }
+.hud-octave .oct-range { min-width: 0; text-align: center; }
+@media (max-width: 375px), (max-height: 520px) {
+  body[data-screen="play"].hud-more .hud-actions .hudbtn .hud-setting svg { display: none; }
+}
+html.ts-large body[data-screen="play"].hud-more .hud-setting svg { display: none; }
 body[data-screen="play"].hud-more .hud-actions .hud-octave {
-  grid-column: span 2; display: flex; flex-direction: row; align-items: center; justify-content: space-between; height: 68px; min-width: 0; padding: 0 8px;
+  grid-column: span 2; display: flex; flex-direction: row; align-items: center; justify-content: space-between; min-height: 68px; height: auto; min-width: 0; padding: 4px 8px;
   background: var(--surface-2); border: 0; box-shadow: inset 0 0 0 1px var(--line); border-radius: 14px;
 }
-body[data-screen="play"].hud-more .hud-actions .hud-octave .lbl { display: block; font-size: calc(var(--fs-caption) * 1.04); color: var(--text); font-variant-numeric: tabular-nums; }
+body[data-screen="play"].hud-more .hud-actions .hud-octave .lbl { display: block; margin-top: 3px; font-size: var(--fs-caption); color: var(--muted); font-variant-numeric: tabular-nums; white-space: normal; }
 body[data-screen="play"].hud-more .hud-actions .oct-btns { display: flex; gap: 4px; }
 body[data-screen="play"].hud-more .hud-actions .oct-btn { width: 44px; height: 44px; border-radius: 12px; background: var(--surface-3); }
 body[data-screen="play"].hud-more .hud-actions > .hidden { display: none !important; }
 
 /* ---------------------------------------------------------------- bottom bar */
 body[data-screen="play"] .player-bottom {
-  position: relative; flex-wrap: nowrap; align-items: center; gap: var(--s3); min-height: 56px; margin: 0; border: 0; border-radius: 0; box-shadow: none;
-  padding: 6px 16px calc(var(--sab) + 6px); background: rgba(4, 5, 13, 0.72); animation: none;
+  position: relative; flex-flow: column nowrap; align-items: stretch; gap: 6px; min-height: 56px; margin: 0; border: 0; border-radius: 0; box-shadow: none;
+  padding: 6px calc(var(--sar) + 16px) calc(var(--sab) + 8px) calc(var(--sal) + 16px); background: rgba(4, 5, 13, 0.72); animation: none;
 }
-body[data-screen="play"] .player-bottom:has(.coach-feedback:not([hidden])) { flex-wrap: wrap; }
+.pb-row { display: flex; align-items: center; min-width: 0; gap: var(--s3); }
+.pb-song { min-height: 44px; }
+.pb-tools { justify-content: center; gap: var(--s2); }
+.pb-where { order: 2; flex: none; display: flex; align-items: baseline; gap: var(--s3); }
+.pb-where .time:empty { display: none; }
+#barLabel { color: var(--text); font-weight: 600; }
+.pb-short { display: none; }
+/* Hands, and Loop and speed */
+body[data-screen="play"] .pb-btn:not([hidden]) {
+  flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 44px; min-width: 44px; padding: 0 14px 0 12px; border: 0; border-radius: 14px;
+  background: rgba(255, 255, 255, 0.1); color: var(--text); font-size: calc(var(--fs-sub) * .96); font-weight: 550; white-space: nowrap; font-variant-numeric: tabular-nums;
+  transition: background-color var(--d-base) var(--ease-out), transform var(--d-fast) var(--ease-out);
+}
+.pb-btn[hidden] { display: none; }
+body[data-screen="play"] .pb-btn svg { flex: none; width: 21px; height: 21px; }
+@media (hover: hover) { body[data-screen="play"] .pb-btn:hover { background: rgba(255, 255, 255, 0.16); } }
+body[data-screen="play"] .pb-btn:active { transform: scale(.97); }
+body[data-screen="play"] .pb-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* one hand: its own colour on the sign, the word beside it */
+body[data-screen="play"] #btnHands[data-hand="left"] svg { color: var(--left); }
+body[data-screen="play"] #btnHands[data-hand="right"] svg { color: var(--right); }
+/* what gives way in a narrow row (player-hud.js fitTools): long words, then the hands sign, then the loop's words */
+.fit-1 .pb-long { display: none; }
+.fit-1 .pb-short { display: inline; }
+body[data-screen="play"] .pb-tools.fit-1 .pb-btn { gap: 6px; padding: 0 10px; }
+body[data-screen="play"] .pb-tools.fit-1 .speed-track:not(.compact) button { padding: 0 10px; }
+body[data-screen="play"] .pb-tools.fit-2 .pb-btn { padding: 0 8px; }
+body[data-screen="play"] .pb-tools.fit-2 #btnHands svg, body[data-screen="play"] .pb-tools.fit-3 #btnLoopPanel .pb-text { display: none; }
+body[data-screen="play"] .pb-tools.fit-3 .pb-btn { padding: 0 3px; }
+body[data-screen="play"] .pb-tools.fit-2 .speed-track:not(.compact) button { min-width: 44px; padding: 0 2px; }
+@media (max-width: 699px) and (min-height: 521px) {
+  body[data-screen="play"] .player-bottom { padding-inline: calc(var(--sal) + 12px) calc(var(--sar) + 12px); }
+  /* the bar over the time, so the strip gets the width; and the row of tools fills its line */
+  body[data-screen="play"] .pb-where { flex-direction: column; align-items: flex-end; gap: 0; line-height: 1.3; }
+  body[data-screen="play"] .pb-tools { gap: 6px; }
+  body[data-screen="play"] .pb-tools > * { flex-grow: 1; }
+  body[data-screen="play"] .speed-track:not(.compact) { display: flex; }
+  body[data-screen="play"] .speed-track:not(.compact) button { flex: 1 0 auto; }
+  body[data-screen="play"] .pb-tools.fit-3 { gap: 2px; }
+}
 body[data-screen="play"] .play-btn {
   order: 0; flex: none; width: 52px; height: 52px; border-radius: 50%; background: var(--accent); color: var(--ink); box-shadow: none;
   transition: background-color var(--d-base) var(--ease-out), transform var(--d-fast) var(--ease-out);
@@ -194,21 +284,16 @@ body[data-screen="play"] .play-btn:hover { background: var(--accent-hover); }
 body[data-screen="play"] .play-btn:active { background: var(--accent-deep); transform: scale(.94); }
 body[data-screen="play"] .player-bottom .progress { order: 1; flex: 1 1 120px; min-width: 100px; }
 body[data-screen="play"] .player-bottom .time { order: 2; flex: none; min-width: 0; font-size: calc(var(--fs-caption) * 1.04); color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; text-align: right; }
-body[data-screen="play"] #customSpeed { order: 3; }
-body[data-screen="play"] #editSong, body[data-screen="play"] .guided-btn { order: 4; flex: none; height: 44px; padding: 0 10px; font-size: calc(var(--fs-caption) * 1.04); font-weight: 550; color: var(--muted); background: none; box-shadow: none; border: 0; }
-body[data-screen="play"] #editSong:hover, body[data-screen="play"] .guided-btn:hover { color: var(--text); background: rgba(255, 255, 255, 0.08); }
-body[data-screen="play"] #editSong:disabled { display: none; }
-body[data-screen="play"] .guided-btn { order: 5; }
 body[data-screen="play"] .coach-feedback { order: 99; }
 
-/* scrubber: a 44px touch height around a 4px track */
+/* the position strip: a 44px touch height around an 8px track, cut at the bar lines (.hud-ticks), the bar numbers over it */
 body[data-screen="play"] .progress {
-  height: 44px; border-radius: 0; background: linear-gradient(var(--line-strong), var(--line-strong)) center / 100% 4px no-repeat; touch-action: none;
+  height: 44px; border-radius: 0; background: linear-gradient(var(--line-strong), var(--line-strong)) center / 100% 8px no-repeat; touch-action: none;
 }
 body[data-screen="play"] .progress::before { display: none; }
 body[data-screen="play"] .progress:focus-visible { outline: 0; box-shadow: none; }
 body[data-screen="play"] .progress:focus-visible .playhead { opacity: 1; box-shadow: var(--focus-ring); }
-body[data-screen="play"] .progress-fill { top: 50%; bottom: auto; height: 4px; margin-top: -2px; border-radius: 2px; background: var(--accent); box-shadow: none; }
+body[data-screen="play"] .progress-fill { top: 50%; bottom: auto; height: 8px; margin-top: -4px; border-radius: 0; background: var(--accent); box-shadow: none; }
 body[data-screen="play"] .loop-region { top: 50%; bottom: auto; height: 16px; margin-top: -8px; border-radius: 4px; background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent-line); }
 body[data-screen="play"] .loop-marker { top: 50%; bottom: auto; width: 3px; height: 22px; margin-top: -11px; border-radius: 2px; background: var(--accent); clip-path: none; }
 body[data-screen="play"] .playhead {
@@ -218,27 +303,37 @@ body[data-screen="play"] .playhead {
 body[data-screen="play"] .progress:hover .playhead, body[data-screen="play"].hud-scrubbing .playhead { opacity: 1; transform: translate(-50%, -50%) scale(1); }
 @media (pointer: coarse) { body[data-screen="play"] .playhead { opacity: 1; transform: translate(-50%, -50%) scale(1); } }
 body[data-screen="play"] .hud-ticks { position: absolute; inset: 0; pointer-events: none; }
-body[data-screen="play"] .hud-ticks i { position: absolute; top: 50%; width: 2px; height: 10px; margin: -5px 0 0 -1px; border-radius: 1px; background: rgba(255, 255, 255, 0.28); }
+body[data-screen="play"] .hud-ticks i { position: absolute; top: 50%; width: 2px; height: 8px; margin: -4px 0 0 -1px; background: var(--strip-cut, var(--chassis)); }
+body[data-screen="play"] .hud-ticks b { position: absolute; top: 1px; font-size: calc(var(--fs-caption) * .94); font-weight: 500; line-height: 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
+body[data-screen="play"] .hud-ticks.one-each b { transform: translateX(-50%); }
+body[data-screen="play"] .hud-ticks b.now { color: var(--text); font-weight: 700; }
 
-/* idle: the controls fade, the bar keeps its height (the stage never resizes) and a 2px line shows the position */
+/* idle on a short screen: the one row fades and steps out of the flow so the stage reaches the bottom edge (no empty band under the
+   keys); only a 2px line stays, at the very bottom. That needs the stage canvas to follow its box: app.js adds body.stage-follows when
+   it observes .canvas-wrap with a ResizeObserver and calls resize(). Taller screens keep both rows, so the keys never move. */
 .hud-line { display: none; }
 body[data-screen="play"] .hud-line { display: block; position: absolute; left: 0; right: 0; top: 0; height: 2px; background: var(--line); opacity: 0; transition: opacity var(--d-base) var(--ease-out); pointer-events: none; }
 body[data-screen="play"] .hud-line b { display: block; height: 100%; width: 0; background: var(--accent); }
-body[data-screen="play"] .player-bottom > :not(.hud-line) { transition: opacity var(--d-base) var(--ease-out); }
-body[data-screen="play"].hud-idle .player-bottom > :not(.hud-line) { opacity: 0; pointer-events: none; }
-body[data-screen="play"].hud-idle .hud-line { opacity: 1; }
 body.freeplay .hud-line { display: none; }
-/* idle: the bar steps out of the flow so the stage reaches the bottom edge (no empty band under the keys); only the 2px line
-   stays, at the very bottom. Needs the stage canvas to follow its box: app.js adds body.stage-follows when it observes
-   .canvas-wrap with a ResizeObserver and calls resize(). Without that class nothing here applies (the canvas would stretch). */
-body.stage-follows[data-screen="play"].hud-idle .player-bottom {
-  position: absolute; left: 0; right: 0; bottom: 0; z-index: 5; min-height: 0; background: transparent; pointer-events: none;
+@media (max-height: 520px) {
+  body[data-screen="play"] .player-bottom > :not(.hud-line) { transition: opacity var(--d-base) var(--ease-out); }
+  body[data-screen="play"].hud-idle .player-bottom > :not(.hud-line) { opacity: 0; pointer-events: none; }
+  body[data-screen="play"].hud-idle .hud-line { opacity: 1; }
+  body.stage-follows[data-screen="play"].hud-idle .player-bottom {
+    position: absolute; left: 0; right: 0; bottom: 0; z-index: 5; min-height: 0; background: transparent; pointer-events: none;
+  }
+  html.studio body.stage-follows[data-screen="play"]:not(.tv-on).hud-idle .player-bottom { background: transparent; box-shadow: none; }
+  body.stage-follows[data-screen="play"].hud-idle .hud-line { top: auto; bottom: 0; }
 }
-body.stage-follows[data-screen="play"].hud-idle .hud-line { top: auto; bottom: 0; }
 
 /* a phone on its side: the shortest bar, nothing wider than it needs */
 @media (max-height: 520px) {
-  body[data-screen="play"] .player-bottom { min-height: 52px; padding: 4px calc(var(--s3) + 0px) calc(var(--sab) * .5 + 4px); gap: var(--s2); }
+  body[data-screen="play"] .player-bottom { flex-flow: row nowrap; align-items: center; min-height: 52px; padding: 4px calc(var(--sar) + var(--s3)) calc(var(--sab) + 4px) calc(var(--sal) + var(--s3)); gap: var(--s3); }
+  body[data-screen="play"] .pb-song { flex: 1 1 0; }
+  body[data-screen="play"] .pb-tools { flex: none; gap: 6px; }
+  body[data-screen="play"] .pb-tools.fit-3 #btnHands { min-width: 58px; }
+  body[data-screen="play"] .pb-where { flex-direction: column; align-items: flex-end; gap: 0; line-height: 1.3; }
+  body[data-screen="play"] .speed-track.compact.open { left: auto; right: 0; }
   body[data-screen="play"] .play-btn { width: 48px; height: 48px; }
   body[data-screen="play"] #title { font-size: calc(var(--fs-headline) * .94); }
   body[data-screen="play"] #subtitle { display: none; }
@@ -288,6 +383,13 @@ body.stage-follows[data-screen="play"].hud-idle .hud-line { top: auto; bottom: 0
 #results.show-details .results-details::after { content: " \25B4"; }
 #results.watched .results-details, #results.watched .results-best { display: none; }
 .results-hands { margin: var(--s1) 0 var(--s4); font-size: var(--fs-sub); }
+/* your timing in one line (timing-coach.js) */
+.results-timing { margin: 0 auto var(--s4); max-width: 44ch; font-size: var(--fs-sub); line-height: 1.4; color: var(--text); text-wrap: balance; }
+#results.watched .results-timing { display: none; }
+#results .results-actions #resTimingGo { flex: 1 1 100%; }
+/* a short screen keeps its buttons in view: the line opens with Details (which the old look only has below 700 by 600) */
+@media (max-height: 700px) { html.studio #results:not(.show-details) .results-timing { display: none; } }
+@media (max-height: 599px) { #results:not(.show-details) .results-timing { display: none; } }
 .results-actions { flex-direction: row; flex-wrap: wrap; align-items: stretch; justify-content: center; width: 100%; gap: var(--s2); }
 .results-actions .primary { flex: 1 1 100%; height: 52px; font-size: var(--fs-headline); }
 .results-actions .ghost { flex: 1 1 auto; height: 48px; padding: 0 var(--s4); font-size: calc(var(--fs-body) * .94); }
@@ -315,6 +417,7 @@ body.stage-follows[data-screen="play"].hud-idle .hud-line { top: auto; bottom: 0
   #results .results-cards { margin-bottom: var(--s1); }
   #results .rcard { padding: 5px 2px; } #results .rcard b { font-size: calc(var(--fs-headline) * 1.12); line-height: 1.15; } #results .rcard span { font-size: calc(var(--fs-caption) * .92); }
   #results .results-hands { margin: 0 0 var(--s2); font-size: var(--fs-caption); }
+  #results .results-timing { margin: 0 auto var(--s2); }
   #results .results-details { height: 44px; min-height: 44px; margin-bottom: var(--s1); }   /* Details stays: it is the only way to Early / Late here */
   #results .results-actions { flex-direction: row; flex-wrap: wrap; justify-content: center; gap: var(--s2); }
   #results .results-actions .primary { width: auto; flex: 1 1 100%; height: 46px; font-size: var(--fs-body); }
@@ -330,7 +433,6 @@ body.stage-follows[data-screen="play"].hud-idle .hud-line { top: auto; bottom: 0
 @media (max-width: 560px) {
   body[data-screen="play"] .titles { display: block; min-width: 0; }   /* one line, cut short with an ellipsis */
   body[data-screen="play"] #subtitle { display: none; }
-  body[data-screen="play"] #editSong { display: none; }
   body[data-screen="play"] .guided-btn { padding: 0 6px; }
   body[data-screen="play"] .player-bottom { gap: var(--s2); padding-inline: 12px; }
   body[data-screen="play"] .player-bottom .progress { min-width: 40px; }
@@ -342,24 +444,74 @@ body.stage-follows[data-screen="play"].hud-idle .hud-line { top: auto; bottom: 0
 
 /* Playground: no song to speed up (the speed chip said "Full speed" over the title), and the title keeps room to read */
 body.freeplay[data-screen="play"] .speed-track { display: none; }
-body.freeplay[data-screen="play"] .top-left { flex: 1 1 auto; min-width: 9ch; }
-body.freeplay[data-screen="play"] .titles { min-width: 9ch; }
-body.freeplay[data-screen="play"] .fp-bar { gap: var(--s2); min-width: 0; flex: 0 1 auto; }
-body.freeplay[data-screen="play"] .fp-bar select { max-width: 7.5em; text-overflow: ellipsis; }
-body.freeplay[data-screen="play"] .top-center { flex: 0 1 auto; min-width: 0; }
+body.freeplay[data-screen="play"] .top-left { flex: 1 1 0; min-width: 44px; }
+body.freeplay[data-screen="play"] .fp-bar { gap: var(--s2); min-width: 0; flex: 0 1 auto; height: auto; flex-wrap: nowrap; }
+body.freeplay[data-screen="play"] .fp-bar label { min-width: 0; }
+body.freeplay[data-screen="play"] .fp-bar select { min-width: 44px; min-height: 44px; max-width: 14em; text-overflow: ellipsis; }
+body.freeplay[data-screen="play"] .fp-bar label:first-child { flex: none; }
+body.freeplay[data-screen="play"] .top-center { flex: none; min-width: 0; max-width: 100%; }
+body.freeplay[data-screen="play"] #status { top: var(--hint-top); }
+/* Allow all three Pentatonic scales to be distinguished on short screens.
+   The controls keep their spoken names. View is still available in More. */
+@media (min-width: 520px) and (max-width: 980px) and (orientation: landscape) {
+  body.freeplay[data-screen="play"] .fp-bar label span {
+    position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden;
+  }
+}
+@media (max-width: 699px), (max-width: 860px) and (min-height: 521px) {
+  body.freeplay[data-screen="play"]:not(.hud-more) #btnView { display: none !important; }
+  body.freeplay[data-screen="play"] .fp-bar select { padding-inline: 9px 26px; background-position: right 7px center; }
+}
+@media (max-width: 860px) and (orientation: portrait), (max-width: 519px) {
+  body.freeplay[data-screen="play"] #topbar { flex-wrap: wrap; }
+  body.freeplay[data-screen="play"] .top-center { order: 2; flex: 0 0 100%; }
+  body.freeplay[data-screen="play"] .fp-bar { display: grid; width: 100%; grid-template-columns: auto minmax(0, 1fr); }
+  body.freeplay[data-screen="play"] .fp-bar label { display: grid; gap: 3px; }
+  body.freeplay[data-screen="play"] .fp-bar select { width: 100%; max-width: none; }
+}
 
 /* the chip stays under the bar's measured content bottom (player-hud.js measureBar) when that is lower */
+body[data-screen="play"] { --hint-top: max(calc(var(--sat, 0px) + 64px), calc(var(--hud-bottom, 0px) + 8px)); }
 .play-hint {
-  position: fixed; z-index: 14; left: 50%; transform: translateX(-50%); top: max(calc(var(--sat, 0px) + 64px), calc(var(--hud-bottom, 0px) + 8px)); max-width: calc(100vw - 32px);
+  position: fixed; z-index: 14; left: calc((100% + var(--sal) - var(--sar)) / 2); transform: translateX(-50%); top: var(--hint-top); max-width: calc(100% - var(--sal) - var(--sar) - 32px);
   display: flex; align-items: center; gap: 4px; padding: 4px 4px 4px 14px; border-radius: var(--r-pill, 999px);
   background: var(--surface-3, #232638); color: var(--text); font-size: var(--fs-sub, 14px); font-weight: 600; box-shadow: inset 0 0 0 1px var(--line-strong, rgba(255,255,255,.18)), 0 6px 20px rgba(0, 0, 0, .4);
 }
+.play-hint { width: max-content; text-wrap: balance; }
+#playHintText { min-width: 0; overflow-wrap: anywhere; }
+.play-hint-reset { flex: none; }
 .play-hint.hidden { display: none !important; }
+.play-hint:not(.hidden) ~ .canvas-wrap .hand-intro { visibility: hidden; }
+/* The ready message still reaches the live region. Loading a recording and
+   notices with an action keep their own space when the hint is on screen. */
+body[data-screen="play"]:has(.play-hint:not(.hidden)) #status.ready-cue { opacity: 0; }
+/* The live region announces the mode, while the pill gives the next step. */
+body[data-screen="play"]:has(.arm-pill:not(.hidden)) #status.wait-cue,
+body[data-screen="play"]:has(#sheetStrip.sheet-only:not(.hidden)) #status.wait-cue { opacity: 0; }
+/* The speed is visible at the bottom. Keep the announcement off the staff. */
+body[data-screen="play"]:has(#sheetStrip.sheet-only:not(.hidden)) #status.speed-cue { opacity: 0; }
+body[data-screen="play"]:has(.play-hint:not(.hidden)) #status:not(.ready-cue) {
+  top: calc(max(var(--sat, 0px) + 64px, var(--hud-bottom, 0px) + 8px) + var(--hint-height, 52px) + 8px);
+}
+@media (max-width: 680px) {
+  .play-hint:not(.hidden) ~ .canvas-wrap .score-float { top: calc(max(var(--sat, 0px) + 64px, var(--hud-bottom, 0px) + 8px) + var(--hint-height, 52px) + 8px); }
+  body[data-screen="play"]:has(.play-hint:not(.hidden)) .hand-legend { visibility: hidden; }
+}
+@media (max-width: 680px), (max-height: 520px) {
+  body[data-screen="play"] #status.ready-cue { opacity: 0; }
+}
+@media (max-height: 520px) {
+  .canvas-wrap:has(.arm-pill:not(.hidden)) .hand-intro { visibility: hidden; }
+}
 .play-hint button { min-height: 36px; border-radius: 999px; padding: 0 12px; color: var(--accent); font-weight: 650; }
-.play-hint .play-hint-x { width: 36px; padding: 0; display: grid; place-items: center; color: var(--muted); }
+.play-hint .play-hint-x { flex: none; width: 36px; padding: 0; display: grid; place-items: center; color: var(--muted); }
 .play-hint .play-hint-x svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
 @media (pointer: coarse) { .play-hint button { min-height: 44px; } .play-hint .play-hint-x { width: 44px; } }
-@media (max-height: 520px) { .play-hint { top: max(calc(var(--sat, 0px) + 58px), calc(var(--hud-bottom, 0px) + 8px)); } }
+@media (max-height: 520px) { body[data-screen="play"] { --hint-top: max(calc(var(--sat, 0px) + 58px), calc(var(--hud-bottom, 0px) + 8px)); } }
+@media (max-width: 420px) {
+  html.ts-large #screen-play.sheet-only .play-hint { display: grid; grid-template-columns: 1fr auto; border-radius: var(--r-lg); }
+  html.ts-large #screen-play.sheet-only #playHintText { grid-column: 1 / -1; padding: 4px 10px 0 0; text-align: center; }
+}
 
 /* ---------------------------------------------------------------- hands legend + start cues */
 /* small legend in the top bar: which colour is which hand. Two dots with L / R on a phone. */

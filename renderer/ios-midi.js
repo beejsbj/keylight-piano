@@ -4,7 +4,3 @@
 // only the transport differs: ios/Keylight/WebViewController.swift defines globalThis.KeylightNative.postMessage over
 // webkit.messageHandlers.keylight, and the host answers through globalThis.__keylightNativeReceive.
 export { requestMIDIAccess, nativeRequest, onNativeEvent } from './android-midi.js'
-import { nativeRequest } from './android-midi.js'
-
-/** Shows the system Bluetooth MIDI pairing sheet (CoreAudioKit). Resolves true once it is on screen; the keyboard then arrives as a normal MIDI port. */
-export const pairBluetooth = () => nativeRequest('blePair')

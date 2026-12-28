@@ -6,35 +6,38 @@ on:
     paths-ignore: ['**.md', 'docs/**', 'LICENSES/**', '**.png', '**.jpg']
 permissions:
   contents: read
-# a newer push cancels the run it supersedes (macOS minutes cost about ten times Linux on a private repository)
+# The Apple builds and native desktop checks run in Xcode Cloud.
 concurrency:
   group: test-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   test:
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
+          package-manager-cache: false
       # --ignore-scripts: the unit tests don't need the Electron binary
       - run: npm ci --ignore-scripts
       - run: npm test
       # the engine self-test does: fetch it, then run the app hidden in a throwaway
       # profile until it reports (exit 0 only after SELFTEST done with no FAIL line)
       - run: node node_modules/electron/install.js
-      - name: Self-test
-        run: node scripts/selftest.js --expect-platform mac --profile "$RUNNER_TEMP/keylight-selftest" --timeout 300
+      - name: Offline audio
+        run: xvfb-run -a env ELECTRON_DISABLE_SANDBOX=1 npm run test:audio
+      - name: Self-test (Linux, simulated Windows path)
+        run: xvfb-run -a env ELECTRON_DISABLE_SANDBOX=1 node scripts/selftest.js --query platform=win --expect-platform win --profile "$RUNNER_TEMP/keylight-selftest" --timeout 300
         timeout-minutes: 10
       - name: Upload the self-test log
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: selftest-macos
+          name: selftest-linux
           path: ${{ runner.temp }}/keylight-selftest/app.log
           if-no-files-found: ignore
           retention-days: 14
@@ -43,18 +46,19 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
+          package-manager-cache: false
       - run: npm ci --ignore-scripts
       - run: npm test
       # Electron for Windows x64, twice over: npm's electron for the self-test from source
       # (electron_config_cache) and package-win.js's copy for Keylight.exe (KEYLIGHT_CACHE).
       # Both are kept between runs, keyed on the package-lock that pins the version.
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ${{ runner.temp }}/electron-cache
@@ -78,7 +82,7 @@ jobs:
         timeout-minutes: 10
       - name: Upload the self-test logs
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: selftest-windows
           path: |
@@ -88,7 +92,7 @@ jobs:
           retention-days: 14
       # a test build to try on a Windows PC (the release zip is attached to a release by hand)
       - name: Upload the Windows zip
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: keylight-win-x64
           path: dist/Keylight-*-win-x64.zip

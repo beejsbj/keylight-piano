@@ -11,10 +11,10 @@ const { pathToFileURL } = require('node:url')
   const src = fs.readFileSync(path.join(__dirname, '..', 'renderer/app.js'), 'utf8')
   const cut = (a, b) => { const i = src.indexOf(a), j = src.indexOf(b, i); assert.ok(i > 0 && j > i, 'slice ' + a); return src.slice(i, j) }
   const code = cut('const libTiles = new Map()', 'function libTile(') + '\n' + cut('function refreshSongRail(', 'function renderLibrary()')
-  const state = { premium: false, favs: new Set(), best: {}, built: 0, rail: { dataset: {}, children: [], replaceChildren() { this.children = [] }, appendChild(c) { this.children.push(c) } }, songs: [] }
+  const state = { premium: false, favs: new Set(), best: {}, percent: {}, short: false, built: 0, rail: { dataset: {}, children: [], replaceChildren() { this.children = [] }, appendChild(c) { this.children.push(c) } }, songs: [] }
   const ctx = vm.createContext({
     coverSignature, COVER_PRINTS: {}, libView: 'grid', premium: () => state.premium,
-    isFav: (f) => state.favs.has(f), bestFor: (f) => state.best[f] || 0, levelName: (l) => l,
+    isFav: (f) => state.favs.has(f), bestFor: (f) => state.best[f] || 0, bestPercentFor: (f) => state.percent[f] || 0, needsMoreKeys: () => state.short, levelName: (l) => l,
     libTile: (item) => ({ tile: item.file, n: ++state.built }), coverTile: (item) => ({ rail: item.file, fav: state.favs.has(item.file) }),
     $: () => state.rail, allSongs: () => state.songs
   })
@@ -22,6 +22,19 @@ const { pathToFileURL } = require('node:url')
   const notes = (n) => Array.from({ length: n }, (_, i) => ({ pitch: 50 + i, start: i, dur: 1, hand: 'right' }))
   const mine = { file: 'imp-1', id: 'imp-1', title: 'Mine', artist: 'Imported', imported: true, tempo: 100, notes: notes(30) }
   const built = { file: 'a.xml', title: 'A', artist: 'Bach', level: 'Easy' }
+
+  // Reading the same snapshot during search must not scan every note again.
+  let prints = 0
+  const cache = vm.createContext({ importedSongs: [mine], LIBRARY: [], NOTICE_KEY: '', store: { get: () => '' },
+    fingerprintOf: (song) => { prints++; return song.notes[0].pitch } })
+  vm.runInContext(cut('let indexedLibrary,', 'const bestPercentFor') + cut('const importedPrints =', 'const findSong ='), cache)
+  assert.equal(cache.importedByFile(mine.file), mine)
+  for (let i = 0; i < 10; i++) assert.equal(cache.allSongs()[0].fp, 50)
+  assert.equal(prints, 1)
+  cache.importedSongs = [{ ...mine, notes: [{ pitch: 65 }] }]
+  assert.equal(cache.importedByFile(mine.file), cache.importedSongs[0])
+  assert.equal(cache.allSongs()[0].fp, 65)
+  assert.equal(prints, 2)
 
   // grid tiles: reused when nothing changed, rebuilt on a favourite, a score, and on edits that keep the note count
   const t1 = ctx.cached(mine)
@@ -40,6 +53,10 @@ const { pathToFileURL } = require('node:url')
   state.favs.add('a.xml'); assert.notEqual(ctx.cached(built), t3, 'favourite: new tile')
   const t4 = ctx.cached(built)
   state.best['a.xml'] = 3; assert.notEqual(ctx.cached(built), t4, 'stars: new tile')
+  const t5 = ctx.cached(built)
+  state.percent['a.xml'] = 86; assert.notEqual(ctx.cached(built), t5, 'best score: new tile')
+  const t6 = ctx.cached(built)
+  state.short = true; assert.notEqual(ctx.cached(built), t6, 'another keyboard: new tile'); state.short = false
 
   // pruning: a deleted song leaves the cache even while a filter hides everything else
   assert.ok(ctx.tiles.has('imp-1') && ctx.tiles.has('a.xml'))
@@ -69,6 +86,7 @@ const { pathToFileURL } = require('node:url')
   // Play through a song in Wait mode, then read its rating the way the Songs tile does.
   const { Player } = await import('../renderer/player.js')
   const { coverScoreFile } = await import('../renderer/importer.js')
+  const { partsSuffix } = await import('../renderer/song-parts.js')
   const { contextOf, recordContext, legacyFloor, bestInfo } = await import('../renderer/practice-bests.js')
   const progress = new Map()
   const noop = () => {}
@@ -76,7 +94,7 @@ const { pathToFileURL } = require('node:url')
   const copy = await import(pathToFileURL(path.join(__dirname, '..', 'renderer/studio-copy.js')).href)
   const inStudio = (fn) => (...args) => { globalThis.document = { documentElement: { classList: { contains: (c) => c === 'studio' } } }; try { return fn(...args) } finally { delete globalThis.document } }
   const finishCtx = vm.createContext({
-    IS_IOS: true, contextOf, recordContext, legacyFloor, bestInfo, starSlots: inStudio(copy.starSlots), starsShown: inStudio(copy.starsShown), HAS_COVERS: true, coverScoreFile,
+    IS_IOS: true, contextOf, recordContext, legacyFloor, bestInfo, starSlots: inStudio(copy.starSlots), starsShown: inStudio(copy.starsShown), HAS_COVERS: true, coverScoreFile, partsSuffix,
     store: { get: (key, fallback) => progress.get(key) ?? fallback, set: (key, value) => progress.set(key, value) },
     stopBacking: noop, lyricsEditor: { isOpen: () => false }, guided: { onFinish: () => false },
     keysStayAt: () => null, noteHandGuideRun: noop, markCalm: noop,

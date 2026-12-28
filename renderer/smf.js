@@ -59,6 +59,7 @@ export function parseMidi(buffer, opts = {}) {
   let meter = null                          // first time signature { tick, beats, beatType }
   const tracks = []                         // tracks that have notes
   const names = []                          // every track's name, for the title
+  const meters = [], keys = []              // opts.ticks: every time and key signature, for writing sheet music (midi-score.js)
   const textEvents = []                     // { tick, type: 0x05 lyric | 0x01 text, track, raw }, for the lyrics
   const firstProgram = new Array(16).fill(-1)
   for (let t = 0; t < ntracks && pos + 8 <= size; t++) {
@@ -84,8 +85,12 @@ export function parseMidi(buffer, opts = {}) {
           if (type === 0x51 && n === 3) {
             const us = (dv.getUint8(pos) << 16) | (dv.getUint8(pos + 1) << 8) | dv.getUint8(pos + 2)
             if (us >= 20000) tempos.push({ tick, us })   // ignore broken values (over 3000 bpm or 0)
-          } else if (type === 0x58 && n >= 2 && (!meter || tick < meter.tick)) {
-            meter = { tick, beats: dv.getUint8(pos), beatType: 2 ** Math.min(6, dv.getUint8(pos + 1)) }
+          } else if (type === 0x58 && n >= 2) {
+            const m = { tick, beats: dv.getUint8(pos), beatType: 2 ** Math.min(6, dv.getUint8(pos + 1)) }
+            if (!meter || tick < meter.tick) meter = m
+            if (opts.ticks && m.beats) meters.push(m)
+          } else if (type === 0x59 && n >= 2) {
+            if (opts.ticks) keys.push({ tick, fifths: Math.max(-7, Math.min(7, dv.getInt8(pos))), minor: dv.getUint8(pos + 1) === 1 })
           } else if ((type === 0x05 || type === 0x01) && n > 0 && textEvents.length < 100000) {
             textEvents.push({ tick, type, track: t, raw: rawText(pos, n) })
           } else if (type === 0x03 && !track.name) track.name = text(pos, n)
@@ -199,6 +204,14 @@ export function parseMidi(buffer, opts = {}) {
   notes.sort((a, b) => a.start - b.start || a.pitch - b.pitch)
   let duration = 0
   for (const n of notes) if (n.start + n.dur > duration) duration = n.start + n.dur
+  // the file as written, before anything becomes seconds
+  const tickData = () => ({
+    division,
+    meters: meters.sort((a, b) => a.tick - b.tick),
+    keys: keys.sort((a, b) => a.tick - b.tick),
+    tempos: map.map((t) => ({ tick: t.tick, bpm: 60e6 / t.us })),
+    notes: parts.flatMap((p) => p.notes.map((n) => ({ pitch: n.pitch, tick: n.start, tickEnd: n.end, hand: p.hand === 'both' ? n.hand : p.hand })))
+  })
   // the tempo in force at the first note drives count-in, metronome and band
   let firstTick = Infinity
   for (const p of parts) if (p.notes[0].start < firstTick) firstTick = p.notes[0].start
@@ -207,6 +220,7 @@ export function parseMidi(buffer, opts = {}) {
   const seqName = format === 0 || (tracks[0] && tracks[0].index !== 0) ? names[0] : ''
   return {
     notes, duration, tempo,
+    ...(opts.ticks && !smpte ? { ticks: tickData() } : {}),
     lyrics: midiLyrics(textEvents, names, sec),
     title: seqName && !NOT_A_TITLE.test(seqName) && seqName.length <= 80 ? seqName : '',
     timeSignature: meter && meter.beats ? { beats: meter.beats, beatType: meter.beatType } : null,

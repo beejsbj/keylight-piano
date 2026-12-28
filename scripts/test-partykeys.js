@@ -32,9 +32,10 @@ const load = (name) => import(pathToFileURL(path.join(renderer, name)).href)
   assert.equal(validStoredValue('lumi.settings', { kbMidiSeen: true }), true)
   assert.equal(validStoredValue('lumi.settings', { kbMidiSeen: 'yes' }), false, 'the saved flag must be a boolean')
 
-  // the words: plain English, no em dash, no claim that the lights work yet
+  // Name the actual test, avoid promises about a given setup or obsolete future support.
   for (const value of Object.values(PARTYKEYS_COPY)) assert.ok(!/[—–]/.test(value), value)
-  assert.match(PARTYKEYS_COPY.body, /light support is in the works/)
+  assert.match(PARTYKEYS_COPY.body, /Try Test lights in Settings to check your setup/)
+  assert.doesNotMatch(PARTYKEYS_COPY.body, /in the works|coming soon|guaranteed/i)
   assert.ok(!/lights? (?:work|are supported)|drives? the lights/i.test(PARTYKEYS_COPY.body))
   assert.match(PARTYKEYS_COPY.disclosure, /^Affiliate link: .*commission.*sent a keyboard so Keylight can support it/)
 

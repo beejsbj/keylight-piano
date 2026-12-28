@@ -288,19 +288,16 @@ html.reduce-motion .cr-expand, html.shot .cr-expand { transition: none; }
 
 /* ---------------- "Already play a little?": the Find my level card (course-ui.js placementBox, examPlacementBox) ---------------- */
 .cr-place {
-  display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s3); margin: 0 0 var(--s4); padding: var(--s4) var(--s5);
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--s3) var(--s5); margin: 0 0 var(--s4); padding: var(--s4) var(--s5);
   border-radius: var(--r-lg); background: var(--surface); box-shadow: inset 0 0 0 1px var(--line);
 }
 .cr-place.result { box-shadow: inset 0 0 0 1px var(--accent-line); }
 .cr-place.inline { margin: var(--s4) 0; }
 .cr-place-t { margin: 0; font-family: var(--font); font-size: var(--fs-headline); font-weight: 650; letter-spacing: -.01em; color: var(--text); }
 .cr-place-s { margin: var(--s1) 0 0; color: var(--muted); font-size: var(--fs-sub); line-height: 1.4; }
-.cr-place-acts { display: flex; flex-wrap: wrap; gap: var(--s2); }
-.cr-place-acts > button { flex: 1 1 auto; height: 44px; min-height: 44px; justify-content: center; padding: 0 var(--s5); font-size: var(--fs-sub); }
-@media (min-width: 700px) {
-  .cr-place { grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--s5); }
-  .cr-place-acts > button { flex: none; }
-}
+.cr-place-text { flex: 1 1 20em; min-width: 0; font-size: var(--fs-sub); overflow-wrap: anywhere; }
+.cr-place-acts { display: flex; flex: 1 1 auto; min-width: 0; flex-wrap: wrap; gap: var(--s2); }
+.cr-place-acts > button { flex: 1 1 auto; height: auto; min-height: 44px; max-width: 100%; justify-content: center; padding: var(--s2) var(--s4); font-size: var(--fs-sub); white-space: normal; }
 
 /* ---------------- iPad landscape and wide windows: the map uses the width ----------------
    Phones and portrait iPads keep the single 860px column above. The level path stays one column (its rings are joined by a line);

@@ -2,6 +2,8 @@
 // Every registered piece needs a licence, a typesetter credit, a source page and its file;
 // CC BY-SA pieces live only in renderer/songs/mutopia-sa/ (and nothing else does); each piece
 // is in the LICENSES/mutopia-songs.md table; the notices page names the licences.
+// The Keylight Originals are the files their script writes, are listed in LICENSES/original-songs.md, and nothing else is
+// in renderer/songs/ without being in the library.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -41,5 +43,25 @@ const KNOWN = /^(Public Domain|CC BY 3\.0|CC BY 4\.0|CC BY 2\.5|CC BY-SA (1\.0|2
     for (const f of fs.readdirSync(path.join(root, 'renderer/songs', dir))) assert.ok(files.has(dir + '/' + f), `unregistered file ${dir}/${f}`)
   }
   assert.ok(MUTOPIA_SONGS.some((s) => s.shareAlike) && /CC BY-SA/.test(notices) && notices.includes('LICENSES/mutopia-songs.md') && /CC BY 3\.0/.test(notices), 'THIRD_PARTY_NOTICES.md must cover the Mutopia licences')
-  console.log(`song-licences OK: ${MUTOPIA_SONGS.length} Mutopia songs (${MUTOPIA_SONGS.filter((s) => s.shareAlike).length} share-alike)`)
+
+  // ---- the pieces written for Keylight
+  const { ORIGINALS, originalFiles, parseBar } = await import(pathToFileURL(path.join(root, 'tools/songs/originals.mjs')).href)
+  const app = read('renderer/app.js'), record = read('LICENSES/original-songs.md')
+  const library = app.slice(app.indexOf('const LIBRARY = ['), app.indexOf('...MUTOPIA_SONGS'))
+  assert.ok(/Six of the built-in songs, the Keylight Originals/.test(notices) && ORIGINALS.length === 6, 'the desktop notices name the originals')
+  assert.match(record, /GPL-3\.0-or-later/); assert.match(record, /AI model/)
+  for (const s of originalFiles()) {
+    assert.equal(read('renderer/songs/' + s.file), s.xml, `${s.title}: run node tools/songs/originals.mjs`)
+    assert.ok(record.includes(s.title) && record.includes('`' + s.file + '`'), `${s.title}: not in LICENSES/original-songs.md`)
+    assert.ok(library.includes(`file: '${s.file}', title: '${s.title}', artist: 'Keylight Originals'`), `${s.title}: not in the library`)
+    const pitches = s.bars.flatMap((bar) => parseBar(bar, s.beats).flat()).flatMap((e) => e.pitches.map((p) => p.pitch))
+    assert.ok(Math.min(...pitches) >= 48 && Math.max(...pitches) <= 71, `${s.title}: outside C3 to B4`)
+    // the hands never cross or want the same key
+    for (const bar of s.bars) {
+      const [right, left] = parseBar(bar, s.beats)
+      for (const r of right) for (const l of left) if (r.at < l.at + l.len && l.at < r.at + r.len) for (const p of r.pitches) for (const q of l.pitches) assert.ok(p.pitch > q.pitch, `${s.title}: hands meet in ${bar}`)
+    }
+  }
+  for (const f of fs.readdirSync(path.join(root, 'renderer/songs')).filter((x) => x.endsWith('.xml'))) assert.ok(library.includes(`'${f}'`), `${f} is not in the library`)
+  console.log(`song-licences OK: ${ORIGINALS.length} originals, ${MUTOPIA_SONGS.length} Mutopia songs (${MUTOPIA_SONGS.filter((s) => s.shareAlike).length} share-alike)`)
 })().catch((e) => { console.error('song-licences FAIL:', e.message); process.exit(1) })

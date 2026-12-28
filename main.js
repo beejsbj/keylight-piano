@@ -6,8 +6,9 @@ const { spawn, execFile } = require('node:child_process')
 const { setTimeout: sleep } = require('node:timers/promises')
 const { bindExternalNavigation } = require('./renderer/external-links.cjs')
 const { collectUsb, createProbeHandler, createCachedCollect } = require('./renderer/usb-probe.cjs')
-const { helperPath, createAirwaveBridge, collectDiagnostics } = require('./renderer/airwave-bridge.cjs')
+const { helperPath, createAirwaveBridge, trackingServices, collectDiagnostics } = require('./renderer/airwave-bridge.cjs')
 const { createBlocksdSupervisor } = require('./renderer/blocksd-supervisor.cjs')
+const { keyboardLinkPath, wireKeyboardLink } = require('./renderer/keyboard-link.cjs')
 const appScheme = require('./renderer/app-scheme.cjs')
 const { migrationPlan, MARKER_FILE } = require('./renderer/origin-migration.cjs')
 const { createMaintenance } = require('./renderer/maintenance-host.cjs')
@@ -693,6 +694,10 @@ async function openWindow() {
   })
   saveTakeOnClose(win, takes)
   daemonWindow = mainWindow = win
+  wireKeyboardLink({ app, ipcMain, win, own, spawn, file: keyboardLinkPath({
+    platform: process.platform, packaged: app.isPackaged, resources: process.resourcesPath,
+    quiet: QUIET, exists: fs.existsSync
+  }) })
   ipcMain.handle('daemon:status', (event) => (own(event.senderFrame?.url) ? (blocksdSupervisor ? blocksdSupervisor.status() : { state: 'none', port: null, reason: '' }) : null))
   // "Try again" on the setup/settings: look for an external daemon again, else start our own
   ipcMain.handle('daemon:retry', async (event) => {
@@ -702,15 +707,24 @@ async function openWindow() {
   })
   // Experimental Airwave source: the page may start Keylight's own helper process, only when
   // the person presses Connect, and only the page of this app may ask.
-  // the helper gets a minimal environment: the KEYLIGHT_* test overrides and what loading a library needs
-  const helperEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith('KEYLIGHT_') || ['PATH', 'SystemRoot', 'ProgramFiles'].includes(k)))
-  const airwave = createAirwaveBridge({ spawn, log, env: helperEnv,
+  const airwave = createAirwaveBridge({ spawn, log, owner: win.webContents, env: process.env,
+    probeServices: process.platform === 'darwin' ? () => trackingServices(execFile) : null,
     findHelper: () => helperPath({ root: __dirname, resourcesPath: process.resourcesPath, packaged: app.isPackaged, exists: fs.existsSync }),
     send: (message) => { if (!win.isDestroyed()) win.webContents.send('airwave:message', message) } })
   ipcMain.handle('airwave:start', (event) => (own(event.senderFrame?.url) ? airwave.start() : { ok: false, reason: 'refused' }))
   ipcMain.handle('airwave:stop', (event) => { if (own(event.senderFrame?.url)) airwave.stop(); return { ok: true } })
-  // Why no camera is listed: read-only driver-extension, process-name and install-folder probes, only when the report is exported
-  ipcMain.handle('airwave:diagnostics', (event) => (own(event.senderFrame?.url) ? collectDiagnostics({ execFile, fs, release: os.release(), user: os.userInfo().username }) : null))
+  // Automatic help checks the driver and service names only. The bounded
+  // install-folder scan runs on explicit export. Join repeated requests.
+  const airwaveProbes = new Map()
+  ipcMain.handle('airwave:diagnostics', (event, full) => {
+    if (!own(event.senderFrame?.url)) return null
+    const includeInstalled = full === true
+    if (!airwaveProbes.has(includeInstalled)) {
+      const probe = collectDiagnostics({ execFile, fs, includeInstalled, release: os.release(), user: os.userInfo().username })
+      airwaveProbes.set(includeInstalled, probe.finally(() => airwaveProbes.delete(includeInstalled)))
+    }
+    return airwaveProbes.get(includeInstalled)
+  })
   // "Support my device": USB descriptors without serials or locations, only when the person opens the step
   ipcMain.handle('device:usb', createProbeHandler({ own, collect: createCachedCollect(() => collectUsb({ spawn })) }))
   win.on('closed', () => { airwave.stop(); ipcMain.removeHandler('airwave:start'); ipcMain.removeHandler('airwave:stop'); ipcMain.removeHandler('airwave:diagnostics'); ipcMain.removeHandler('device:usb') })
@@ -727,6 +741,7 @@ async function openWindow() {
   if (process.env.LUMI_QUERY) query = '?' + process.env.LUMI_QUERY
   if (process.env.LUMI_NO_KEYBOARD === '1') query += (query ? '&' : '?') + 'nokb=1'
   query += (query ? '&' : '?') + 'appVersion=' + encodeURIComponent(app.getVersion())
+  if (BUILD?.airwave) query += '&appBuild=Airwave%20Test%204'
   if (daemonQuery) query += '&' + daemonQuery
 
   // Saved data still at the old page address moves across before the page (which reads its
@@ -736,7 +751,8 @@ async function openWindow() {
   const maintenance = createMaintenance({ BrowserWindow, ipcMain, session: session.defaultSession, root: ROOT, profileDir, appOrigin: appScheme.APP_ORIGIN, log })
   let markerText = ''
   try { markerText = fs.readFileSync(path.join(profileDir, MARKER_FILE), 'utf8') } catch (_e) {}
-  const move = migrationPlan({ env: process.env, buildPort: BUILD?.port, markerText })
+  const move = BUILD?.airwave ? { attempt: false, reason: 'isolated Airwave test profile' }
+    : migrationPlan({ env: process.env, buildPort: BUILD?.port, markerText })
   if (move.attempt) await maintenance.migrate(move).catch((e) => log('[migrate] failed: ' + ((e && e.message) || e)))
   else if (move.reason !== 'already moved') log('[migrate] not moving saved data: ' + move.reason)
   if (win.isDestroyed()) return

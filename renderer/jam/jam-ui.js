@@ -65,7 +65,9 @@ export function mountJam(root, deps) {
   let alive = true
   const cleanups = []
   const timers = new Set()
-  const listen = (target, ev, fn, opts) => { target.addEventListener(ev, fn, opts); cleanups.push(() => target.removeEventListener(ev, fn, opts)) }
+  const keyCleanups = []
+  const listen = (target, ev, fn, opts, group = cleanups) => { target.addEventListener(ev, fn, opts); group.push(() => target.removeEventListener(ev, fn, opts)) }
+  const listenKey = (target, ev, fn) => listen(target, ev, fn, undefined, keyCleanups)
   const later = (fn, ms) => { const t = setTimeout(() => { timers.delete(t); if (alive) fn() }, ms); timers.add(t); return t }
   const text = (el, value) => { if (el.textContent !== value) el.textContent = value }
   const setAttr = (el, name, value) => { if (el.getAttribute(name) !== String(value)) el.setAttribute(name, String(value)) }
@@ -78,19 +80,67 @@ export function mountJam(root, deps) {
   try { stored = store.get(STORE_KEY, null) } catch (_e) { stored = null }
   const session = createSession(stored === null || stored === undefined ? undefined : stored)
   let dirty = false
+  let insertedDraft = null
+  let awaitingVerification = false
   let saveTimer = 0
+  function savedDraftMatches() {
+    let saved
+    try { saved = store.get(STORE_KEY, null) } catch (_e) {}
+    return !!insertedDraft && draftAt(saved?.keptDraft, saved?.tracks) &&
+      saved.keptDraft.destination === insertedDraft.destination
+  }
   const flush = () => {
     if (saveTimer) { clearTimeout(saveTimer); timers.delete(saveTimer); saveTimer = 0 }
-    if (!dirty) return
-    dirty = false
-    try { store.set(STORE_KEY, JSON.parse(session.serialise())) } catch (_e) { /* storage full or blocked: the session stays in memory */ }
+    // The settings store protects an unreadable key from writes until the
+    // next successful read. Verify a previous write first, even after Undo.
+    if (awaitingVerification && savedDraftMatches() && !dirty) {
+      awaitingVerification = false
+      return closeDraftBanner()
+    }
+    if (dirty || awaitingVerification) {
+      let written = false
+      try {
+        const data = JSON.parse(session.serialise())
+        // The session write and removal of the recovery copy are separate.
+        // Save its identity and destination alongside the loop in the first write.
+        checkDraftDestination(data.tracks)
+        if (insertedDraft) data.keptDraft = insertedDraft
+        written = store.set(STORE_KEY, data) !== false
+      } catch (_e) {}
+      if (!written) {
+        say('Could not save this Jam. Free some space and try again.')
+        return false
+      }
+      dirty = false
+      awaitingVerification = false
+    }
+    if (insertedDraft) {
+      // The first save or a previous cleanup may have failed. Only remove
+      // the recovery copy after reading back the exact loop and destination.
+      if (!savedDraftMatches()) {
+        awaitingVerification = true
+        say('Could not verify the saved loop. The recovery copy is still here.')
+        return false
+      }
+      return closeDraftBanner()
+    }
+    if (pendingDraft) return true
+    // Keep an unfinished take until its slot has reached storage, including
+    // when the first successful save happens during pagehide or destroy.
+    const phase = session.get().rec.phase
+    if (phase !== 'recording' && phase !== 'stopping' && !keeper.clear()) {
+      say('Jam saved. Could not clear the recovery copy.')
+      return false
+    }
+    return true
   }
 
   // An unfinished take is copied to lumi.jam.draft while it is played; the copy is offered back on the next visit.
   let beatNow = () => 0
   const keeper = createDraftKeeper({ session, store, beat: () => beatNow() })
   // the page is going away (hidden, frozen, closed): save the session and the take at once
-  const persistNow = () => { flush(); keeper.write() }
+  const writeDraft = () => { if (!pendingDraft) keeper.write() }
+  const persistNow = () => { flush(); writeDraft() }
   let lastPhase = session.get().rec.phase
 
   const nowSec = () => {
@@ -237,6 +287,7 @@ export function mountJam(root, deps) {
       if (bar > cursor) { schedule(cursor, bar, timeOfBeat); cursor = bar }
       lastBarIdx = idx
       const before = session.get().tracks.map((t) => (t.active.length ? t.active[0] : -1))
+      if (session.get().rec.phase === 'stopping') writeDraft()
       session.onBar(bar)
       // a track whose playing loop just changed or stopped ends its old notes right here
       const when = timeOfBeat(bar)
@@ -275,6 +326,7 @@ export function mountJam(root, deps) {
   function stop() {
     cancelClicks()
     if (!clock.running) { session.setPlaying(false); return }
+    writeDraft()
     session.setPlaying(false, currentBeat())
     clock.stop()
     clearInterval(sweepTimer); clearInterval(tickTimer)
@@ -314,7 +366,7 @@ export function mountJam(root, deps) {
       if (st.prefs.snap) used = snap(pitch, st.key, st.scale)
       handle = tr.noteOn(used, velocity)
     }
-    live.set(key, { ti, handle, used, channel, id: key })
+    live.set(key, { ti, handle, used, channel, pitch, id: key })
     keyDown(pitch, true)
     session.recNoteOn(ti, key, used, velocity, currentBeat())
   }
@@ -326,8 +378,8 @@ export function mountJam(root, deps) {
     live.delete(key)
     const l = clamp(Math.round(Number(lift) || 64), 0, 127)
     if (n.handle && tracks[n.ti]) tracks[n.ti].noteOff(n.handle, { lift: l })
-    if (n.ti === DRUM_TRACK) flashPad(n.used, false)
-    keyDown(pitch, false)
+    if (n.ti === DRUM_TRACK && ![...live.values()].some(other => other.ti === DRUM_TRACK && other.used === n.used)) flashPad(n.used, false)
+    if (![...live.values()].some(other => other.pitch === pitch)) keyDown(pitch, false)
     session.recNoteOff(n.ti, n.id, l, currentBeat())
   }
 
@@ -339,7 +391,12 @@ export function mountJam(root, deps) {
     }
   }
 
-  const releaseAllLive = () => { for (const n of [...live.values()]) endNote(Number(n.id.split(':')[1]), 64, n.channel) }
+  const pressedControls = new Set()
+  const releaseControls = () => { for (const release of pressedControls) release() }
+  const releaseAllLive = () => {
+    releaseControls()
+    for (const n of [...live.values()]) endNote(n.pitch, 64, n.channel)
+  }
 
   /* ============================== building the screen ============================== */
 
@@ -371,7 +428,7 @@ export function mountJam(root, deps) {
   /* ----- header ----- */
   ui.back = btn('Back', 'ghost jam-btn jam-back', () => { try { deps.exit() } catch (_e) { /* nothing to leave */ } }, 'Leave Jam')
   ui.undo = btn('Undo', 'ghost jam-btn', () => { session.undo() }, 'Undo the last change')
-  ui.export = btn('Export MIDI', 'ghost jam-btn', () => exportMidi(), 'Export the session as a MIDI file')
+  ui.export = btn('Export MIDI', 'ghost jam-btn', () => exportMidi(), 'Export MIDI file for this session')
   ui.new = btn('New', 'ghost jam-btn', () => askNew(), 'Start a new session')
   ui.status = h('p', { class: 'jam-status', 'aria-hidden': 'true' })
   ui.live = h('div', { class: 'sr-only', role: 'status', 'aria-live': 'polite' })
@@ -388,10 +445,24 @@ export function mountJam(root, deps) {
     h('div', { class: 'jam-head-actions' }, ui.undo, ui.export, ui.new)))
   /* ----- an unfinished loop saved when the app closed ----- */
   let pendingDraft = null
+  const keptDraft = ({ track, slot, at }, destination) => ({ track, slot, at, destination })
+  function draftAt(marker, tracks) {
+    if (!pendingDraft || !marker || marker.at !== pendingDraft.at || marker.track !== pendingDraft.track ||
+        marker.slot !== pendingDraft.slot || !Number.isInteger(marker.destination)) return false
+    const clip = tracks?.[marker.track]?.slots?.[marker.destination]
+    return !!clip && JSON.stringify(clip) === JSON.stringify(pendingDraft.clip)
+  }
   try {
     const raw = store.get(DRAFT_KEY, null)
     pendingDraft = parseDraft(raw)
     if (raw !== null && raw !== undefined && !pendingDraft) keeper.drop()   // junk is never offered
+    // A previous Keep can survive an interrupted cleanup. Require both the
+    // exact draft and its saved clip, even if it went into a different slot.
+    const saved = stored?.keptDraft
+    if (draftAt(saved, session.get().tracks)) {
+      if (keeper.drop()) pendingDraft = null
+      else insertedDraft = keptDraft(pendingDraft, saved.destination)
+    }
   } catch (_e) { pendingDraft = null }
   ui.draftText = h('p', { id: `jam-draft-text-${id}` })
   ui.draftAsk = h('p', { id: `jam-draft-ask-${id}` })
@@ -407,7 +478,8 @@ export function mountJam(root, deps) {
     ui.draftText, ui.draftAsk, ui.draftRow, ui.draftAskRow)
   ui.draftAsk.hidden = true; ui.draftAskRow.hidden = true
   ui.draft.hidden = !pendingDraft
-  if (pendingDraft) text(ui.draftText, `An unfinished loop was saved when Keylight closed (${describeDraft(pendingDraft, session.get().tracks)}).`)
+  if (insertedDraft) showDraftRetry()
+  else if (pendingDraft) showDraftOffer()
   page.append(ui.confirm, ui.draft, ui.problem, ui.status, ui.live)
 
   /* ----- transport ----- */
@@ -471,9 +543,9 @@ export function mountJam(root, deps) {
     const slotRow = h('div', { class: 'jam-slots' })
     for (let j = 0; j < 4; j++) {
       const s = {}
-      s.tap = h('button', { type: 'button', class: 'jam-slot-tap' }, h('span', { class: 'jam-slot-n' }, String(j + 1)), s.status = h('span', { class: 'jam-slot-s' }))
+      s.tap = h('button', { type: 'button', class: 'jam-slot-tap' }, h('span', { class: 'jam-slot-n' }, String(j + 1)), ' ', s.status = h('span', { class: 'jam-slot-s' }))
       listen(s.tap, 'click', () => session.tapSlot(i, j))
-      s.rec = btn('Rec', 'ghost jam-mini', () => recordClick(i, j))
+      s.rec = btn('Record', 'ghost jam-mini', () => recordClick(i, j))
       s.clear = btn('Clear', 'ghost jam-mini', () => session.clearSlot(i, j))
       slotRow.appendChild(h('div', { class: 'jam-slot' }, s.tap, h('div', { class: 'jam-slot-acts' }, s.rec, s.clear)))
       r.slots.push(s)
@@ -496,7 +568,7 @@ export function mountJam(root, deps) {
   ui.pads = []
   const padRow = h('div', { class: 'jam-pads', role: 'group', 'aria-label': 'Drum pads' })
   DRUMS.forEach((d, i) => {
-    const pad = h('button', { type: 'button', class: 'jam-pad', 'aria-label': `${d.name} pad` }, h('span', {}, d.name), h('small', {}, DRUM_PITCH[i] === 72 ? 'C (high)' : pitchName(DRUM_PITCH[i]).replace(/\d/, '')))
+    const pad = h('button', { type: 'button', class: 'jam-pad' }, h('span', {}, d.name), h('small', {}, DRUM_PITCH[i] === 72 ? 'C (high)' : pitchName(DRUM_PITCH[i]).replace(/\d/, '')))
     bindPress(pad, () => startNote(DRUM_TRACK, DRUM_PITCH[i], 100, `pad${i}`), () => endNote(DRUM_PITCH[i], 64, `pad${i}`))
     padRow.appendChild(pad)
     ui.pads.push(pad)
@@ -546,8 +618,8 @@ export function mountJam(root, deps) {
   const kbHost = h('div', { class: 'jam-kbscroll' })
   const jamWindow = doc.defaultView
   let centerKeysFrame = 0
-  ui.octDown = btn('Octave down', 'ghost jam-btn', () => shiftOctave(-12), 'Move the keyboard down one octave')
-  ui.octUp = btn('Octave up', 'ghost jam-btn', () => shiftOctave(12), 'Move the keyboard up one octave')
+  ui.octDown = btn('Octave down', 'ghost jam-btn', () => shiftOctave(-12))
+  ui.octUp = btn('Octave up', 'ghost jam-btn', () => shiftOctave(12))
   ui.kbHelp = h('p', { class: 'jam-help' })
   page.appendChild(h('section', { class: 'jam-card', 'aria-label': 'Keyboard' },
     h('div', { class: 'jam-kbhead' }, h('h2', { class: 'jam-h2' }, 'Keyboard'), h('div', { class: 'jam-head-actions' }, ui.octDown, ui.octUp)),
@@ -569,7 +641,9 @@ export function mountJam(root, deps) {
   if (orientation) listen(orientation, 'change', centerKeyboard)
 
   function buildKeyboard() {
+    releaseControls()
     releaseScreenKeys()
+    for (const cleanup of keyCleanups.splice(0)) cleanup()
     keyEls.clear()
     const hi = keyLo + 24
     const pitches = []
@@ -585,8 +659,8 @@ export function mountJam(root, deps) {
         black ? null : h('span', { class: 'jam-key-name' }))
       if (black) k.style.left = `${whiteIdx * w - w * 0.3}%`
       else whiteIdx++
-      bindPress(k, () => startNote(session.get().prefs.track, p, 100, 'screen'), () => endNote(p, 64, 'screen'))
-      listen(k, 'keydown', (e) => {
+      bindPress(k, () => startNote(session.get().prefs.track, p, 100, 'screen'), () => endNote(p, 64, 'screen'), listenKey)
+      listenKey(k, 'keydown', (e) => {
         const at = order.indexOf(p)
         const to = { ArrowLeft: at - 1, ArrowDown: at - 1, ArrowRight: at + 1, ArrowUp: at + 1, Home: 0, End: order.length - 1 }[e.key]
         if (to === undefined) return
@@ -611,38 +685,46 @@ export function mountJam(root, deps) {
     say(`Keyboard from ${pitchName(keyLo)} to ${pitchName(keyLo + 24)}`)
   }
   function releaseScreenKeys() {
-    for (const n of [...live.values()]) if (n.channel === 'screen') endNote(Number(n.id.split(':')[1]), 64, 'screen')
+    for (const n of [...live.values()]) if (n.channel === 'screen') endNote(n.pitch, 64, 'screen')
   }
   const keyDown = (pitch, on) => { const k = keyEls.get(pitch); if (k) toggleClass(k, 'down', on) }
   const flashPad = (drum, on) => { const p = ui.pads[drum]; if (p) toggleClass(p, 'down', on) }
 
   // one handler for pointer (mouse, touch, pen) and keyboard presses on a key or pad
-  function bindPress(el, down, up) {
+  function bindPress(el, down, up, bind = listen) {
     const pointers = new Set()
     let typed = false
-    listen(el, 'pointerdown', (e) => {
+    const reset = () => {
+      pointers.clear(); typed = false
+      if (pressedControls.delete(reset)) up()
+    }
+    const begin = () => {
+      if (pressedControls.has(reset)) return
+      pressedControls.add(reset)
+      down()
+    }
+    bind(el, 'pointerdown', (e) => {
       if (e.button > 0) return
       e.preventDefault()
       try { el.setPointerCapture(e.pointerId) } catch (_e) { /* not needed */ }
       pointers.add(e.pointerId)
-      if (pointers.size === 1) down()
+      begin()
     })
-    const lift = (e) => { if (pointers.delete(e.pointerId) && pointers.size === 0) up() }
-    listen(el, 'pointerup', lift)
-    listen(el, 'pointercancel', lift)
-    listen(el, 'contextmenu', (e) => e.preventDefault())
-    listen(el, 'keydown', (e) => {
-      if ((e.key !== 'Enter' && e.key !== ' ') || e.repeat) return
+    const lift = (e) => { if (pointers.delete(e.pointerId) && !pointers.size && !typed) reset() }
+    for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) bind(el, ev, lift)
+    bind(el, 'contextmenu', (e) => e.preventDefault())
+    bind(el, 'keydown', (e) => {
+      if ((e.key !== 'Enter' && e.key !== ' ') || e.repeat || e.isComposing || e.ctrlKey || e.altKey || e.metaKey) return
       e.preventDefault()
-      if (!typed) { typed = true; down() }
+      if (!typed) { typed = true; begin() }
     })
-    listen(el, 'keyup', (e) => {
-      if ((e.key !== 'Enter' && e.key !== ' ') || !typed) return
+    const endTyped = () => {
       typed = false
-      up()
-    })
-    listen(el, 'blur', () => { if (typed) { typed = false; up() } })
-    listen(el, 'click', (e) => e.preventDefault())
+      if (!pointers.size) reset()
+    }
+    bind(el, 'keyup', (e) => { if (e.key === 'Enter' || e.key === ' ') endTyped() })
+    bind(el, 'blur', endTyped)
+    bind(el, 'click', (e) => e.preventDefault())
   }
 
   root.replaceChildren(page)
@@ -653,6 +735,12 @@ export function mountJam(root, deps) {
 
   function recordClick(ti, si) {
     const r = session.get().rec
+    if (r.phase === 'idle' && pendingDraft) {
+      say('Keep or discard the unfinished loop before recording another.')
+      ui.draftKeep.focus()
+      return
+    }
+    if (r.phase === 'idle' && keeper.written && !flush()) return
     const same = r.track === ti && r.slot === si
     if (r.phase === 'armed' && same) session.cancelArm()
     else if (r.phase === 'recording' && same) session.stopRecord()
@@ -680,12 +768,6 @@ export function mountJam(root, deps) {
     }
   }
 
-  // A take ended: its copy goes. A draft from an earlier run that the player has not decided about yet is put back, so recording
-  // something new never loses it.
-  function clearOwnDraft() {
-    keeper.clear()
-    if (pendingDraft) { try { store.set(DRAFT_KEY, pendingDraft) } catch (_e) { /* storage blocked: the banner still offers it now */ } }
-  }
   function showDraftAsk(message) {
     ui.draftAsk.hidden = ui.draftAskRow.hidden = !message
     ui.draftRow.hidden = !!message
@@ -693,26 +775,57 @@ export function mountJam(root, deps) {
     if (message) text(ui.live, message)   // a region that was hidden a moment ago is often not read: the live region says it
   }
   function closeDraftBanner() {
+    if (!keeper.drop()) {
+      say('Could not clear the recovery copy. Try again.')
+      return false
+    }
     pendingDraft = null
-    keeper.drop()
+    insertedDraft = null
     showDraftAsk('')
     ui.draft.hidden = true
-    ui.play.focus()
+    if (alive) ui.play.focus()
+    return true
+  }
+  function showDraftRetry() {
+    showDraftAsk('')
+    text(ui.draftText, 'Your loop is in the session. The recovery copy is still here until saving finishes.')
+    text(ui.draftKeep, 'Retry save')
+    ui.draftDiscard.hidden = true
+  }
+  function showDraftOffer() {
+    showDraftAsk('')
+    text(ui.draftText, `An unfinished loop was saved when Keylight closed (${describeDraft(pendingDraft, session.get().tracks)}).`)
+    text(ui.draftKeep, 'Keep it')
+    ui.draftDiscard.hidden = false
+  }
+  function checkDraftDestination(tracks) {
+    // Undo, New Jam or replacing a slot can invalidate a pending retry.
+    if (insertedDraft && !draftAt(insertedDraft, tracks)) {
+      insertedDraft = null
+      showDraftOffer()
+    }
   }
   function keepDraft(replace) {
     if (!pendingDraft) return
+    if (insertedDraft) { flush(); return }
     const r = session.keepDraft(pendingDraft, { replace })
-    if (r.ok) { flush(); closeDraftBanner(); return }
+    if (r.ok) {
+      insertedDraft = keptDraft(pendingDraft, r.slot)
+      if (!flush() && insertedDraft) {
+        showDraftRetry()
+        ui.draftKeep.focus()
+      }
+      return
+    }
     if (r.why === 'full') {
       const t = session.get().tracks[pendingDraft.track]
       showDraftAsk(`Every slot on ${t.name} has a loop. Replace slot ${pendingDraft.slot + 1}? You can undo this.`)
       ui.draftReplace.focus()
     } else if (r.why === 'busy') say('Finish the recording first, then keep the unfinished loop')
-    else { say('The unfinished loop could not be used'); closeDraftBanner() }
+    else say('The unfinished loop could not be used')
   }
   function discardDraft() {
-    closeDraftBanner()
-    say('Unfinished loop discarded')
+    if (!insertedDraft && closeDraftBanner()) say('Unfinished loop discarded')
   }
 
   function askNew() { ui.confirm.hidden = false; ui.keep.focus() }
@@ -785,10 +898,10 @@ export function mountJam(root, deps) {
         const sel = st.prefs.slots[i] === j
         s.tap.setAttribute('data-state', state)
         toggleClass(s.tap, 'sel', sel)
-        setAttr(s.tap, 'aria-label', `${t.name} loop ${j + 1}, ${label}${sel ? ', selected' : ''}`)
+        setAttr(s.tap, 'aria-label', `${t.name} loop ${j + 1} ${label}${sel ? ', selected' : ''}`)
         text(s.status, label.split(',')[0])
         const recHere = st.rec.phase !== 'idle' && st.rec.track === i && st.rec.slot === j
-        let recText = 'Rec'
+        let recText = 'Record'
         let recLabel = `Record ${t.name} loop ${j + 1}`
         if (recHere && st.rec.phase === 'armed') { recText = 'Cancel'; recLabel = `Cancel recording ${t.name} loop ${j + 1}` }
         else if (recHere && st.rec.phase === 'recording') { recText = 'Stop'; recLabel = `Stop recording ${t.name} loop ${j + 1}` }
@@ -909,21 +1022,26 @@ export function mountJam(root, deps) {
 
   const unsubscribe = session.subscribe((st) => {
     if (!alive) return
+    checkDraftDestination(st.tracks)
     dirty = true
     if (saveTimer) { clearTimeout(saveTimer); timers.delete(saveTimer) }
     saveTimer = later(() => { saveTimer = 0; flush() }, 500)
     // the take ended (committed, closing into its slot, or cancelled): the session is saved first, then the copy goes
     const phase = st.rec.phase
-    if ((lastPhase === 'recording' || lastPhase === 'stopping') && phase !== 'recording' && phase !== 'stopping') { flush(); clearOwnDraft() }
+    if ((lastPhase === 'recording' || lastPhase === 'stopping') && phase !== 'recording' && phase !== 'stopping') flush()
     lastPhase = phase
     render(st)
   })
 
   // a take being played is copied every 2 s; hiding, freezing or closing the page saves everything at once
-  const draftTimer = setInterval(() => { if (alive) keeper.write() }, DRAFT_EVERY_MS)
-  listen(doc, 'visibilitychange', () => { if (doc.visibilityState === 'hidden' || doc.hidden) persistNow() })
-  listen(doc, 'freeze', persistNow)
-  if (doc.defaultView) listen(doc.defaultView, 'pagehide', persistNow)
+  const draftTimer = setInterval(() => { if (alive) writeDraft() }, DRAFT_EVERY_MS)
+  const suspend = () => { releaseAllLive(); persistNow() }
+  listen(doc, 'visibilitychange', () => { if (doc.visibilityState === 'hidden' || doc.hidden) suspend() })
+  listen(doc, 'freeze', suspend)
+  if (doc.defaultView) {
+    listen(doc.defaultView, 'pagehide', suspend)
+    listen(doc.defaultView, 'blur', releaseControls)
+  }
 
   buildGrid(16)
   buildKeyboard()
@@ -936,6 +1054,7 @@ export function mountJam(root, deps) {
   function destroy() {
     if (!alive) return
     if (centerKeysFrame) jamWindow.cancelAnimationFrame(centerKeysFrame)
+    releaseAllLive()
     stop()
     cancelClicks()
     alive = false
@@ -957,7 +1076,7 @@ export function mountJam(root, deps) {
     if (lights) { try { lights.clear() } catch (_e) { /* no keyboard attached */ } }
     // stop() above has put a running take into its slot; the session is saved before its copy is removed
     flush()
-    clearOwnDraft()
+    for (const cleanup of keyCleanups.splice(0)) cleanup()
     for (const fn of cleanups.splice(0)) fn()
     root.replaceChildren()
   }

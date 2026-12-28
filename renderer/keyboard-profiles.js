@@ -9,7 +9,7 @@ export const KB_CHOICES = Object.freeze([
   { id: 'roli', name: 'ROLI or LUMI', keys: 0, lights: true, glyph: 'roli',
     sub: 'Piano M, LUMI Keys or ROLI Piano. Snap two together and Keylight sees both.', detail: 'Lights show where to play' },
   { id: 'partykeys', name: 'PartyKeys', keys: 0, lights: true, glyph: 'partykeys',
-    sub: 'A keyboard with lights in every key. Connect by USB or Bluetooth.', detail: 'Lights: beta' },
+    sub: 'A keyboard with lights in every key. Connect by USB or Bluetooth.', detail: 'Check with Test lights' },
   { id: 'midi', name: 'Another MIDI keyboard', keys: 0, lights: false, glyph: 'midi',
     sub: 'Connect by Bluetooth or a USB cable.', detail: 'Any size' },
   { id: 'screen', name: 'On-screen keys', keys: null, lights: false, glyph: 'screen',

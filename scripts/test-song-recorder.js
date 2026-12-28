@@ -204,7 +204,8 @@ function sheetHarness({ ios = true, requests = {} } = {}) {
   const context = vm.createContext({
     $: element, IS_IOS: ios, canMakeCovers: () => ios, recordingMessages: messages, recordingTime: (n) => String(n),
     muteForMicrophone() {}, stopAll() {}, tvLink: { isConnected: () => false }, player: null, jamUi: null,
-    showImportSheet() { log.opened++ }, closeImportSheet() {}, startBrowserRecording: async () => ({ status: 'unsupported' }),
+    showImportSheet() { log.opened++ }, closeImportSheet() {}, status(message) { log.hint = message },
+    startBrowserRecording: async () => ({ status: 'unsupported' }),
     androidRequest: async (op, args) => { log.requests.push([op, args]); return typeof requests[op] === 'function' ? requests[op](args) : requests[op] },
     androidEvents: (fn) => { log.native = fn },
     handleImportFile: async (file, options) => { log.imported.push(file); log.importOptions = options; return log.outcome },
@@ -221,7 +222,7 @@ function sheetHarness({ ios = true, requests = {} } = {}) {
   }
   vm.runInContext('let songRecording = null; let importOpener = null; let activeSongImport = null;\n' + slice + `
 this.api = { open: openSongRecorder, start: startSongRecording, use: useSongRecording, wire: wireSongRecorder,
-  session: () => songRecording }`, context)
+  hide: closeSongRecorder, stop: stopSongRecording, session: () => songRecording }`, context)
   return { api: context.api, element, log, context, messages }
 }
 
@@ -233,6 +234,62 @@ test('a cancelled start resets the sheet calmly instead of leaving it blank', as
   assert.equal(h.api.session().capturing, false)
   assert.equal(h.element('impRecordStart').disabled, false)
   assert.equal(h.element('impRecordStart').hidden, false)
+})
+
+for (const ios of [false, true]) {
+  for (const stopFirst of [true, false]) {
+    test((ios ? 'host' : 'browser') + ' keeps the take when hidden ' + (stopFirst ? 'right after Stop' : 'while recording'), async () => {
+      let finish
+      const completion = new Promise((resolve) => { finish = resolve })
+      const h = sheetHarness({ ios, requests: { recordStart: { status: 'recording' }, recordStop: completion } })
+      const closing = []
+      h.context.startBrowserRecording = async () => ({ status: 'recording', finish(discard) { closing.push(!!discard); return completion } })
+      h.api.open()
+      await h.api.start()
+      const closed = h.api.session().closed
+      if (stopFirst) void h.api.stop()
+      h.element.hiddenSheet = true
+      h.api.hide()
+      h.api.hide() // pagehide or another close cannot turn Stop into Cancel
+      assert.deepEqual(closing, ios ? [] : [false])
+      assert.deepEqual(h.log.requests.map(([op]) => op), ios ? ['recordStart', 'recordStop'] : [])
+      const file = { name: 'Capture.m4a', token: 'capture-1' }
+      finish({ status: 'saved', file })
+      await closed
+      assert.equal(h.api.session(), null)
+      assert.deepEqual(h.log.acks, [])
+      assert.deepEqual(h.log.requests.map(([op]) => op), ios ? ['recordStart', 'recordStop'] : [])
+      assert.equal(h.log.imported.length, 0)
+      h.element.hiddenSheet = false
+      h.api.open()
+      assert.equal(h.api.session().result.file, file)
+      h.log.outcome = 'saved'
+      await h.api.use(false)
+      assert.equal(h.api.session(), null)
+      assert.deepEqual(h.log.acks, ios ? [file.token] : [])
+    })
+  }
+}
+
+test('Cancel cannot dispose of a finished recording while the host is opening it', async () => {
+  const h = sheetHarness()
+  const file = { token: 'capture-2', name: 'Take.m4a' }
+  let finish
+  h.context.keylightIncomingFile.readRecording = () => new Promise(resolve => { finish = resolve })
+  h.api.wire()
+  h.api.open({ status: 'saved', file })
+  const read = h.api.use(false)
+  h.element('impRecordCancel').onclick()
+  assert.equal(h.log.requests.length, 0)
+  assert.ok(h.element('impRecordCancel').disabled)
+  h.api.hide()
+  finish({ info: file })
+  await read
+  assert.equal(h.log.requests.length, 0)
+  assert.equal(h.log.imported.length, 0)
+  h.api.open()
+  assert.equal(h.api.session().result.file, file)
+  assert.equal(h.element('impRecordCancel').disabled, false)
 })
 
 test('a recording event nobody is waiting for is released, the visible one is kept', async () => {
@@ -268,6 +325,48 @@ test('a library failure after Use offers the recording again instead of keeping 
   await saved.api.use(false)
   assert.deepEqual(saved.log.acks, ['saved-token-1'])
   assert.equal(saved.api.session(), null)
+})
+
+test('a late native event cannot release a pending take, and Discard releases it once', async () => {
+  const h = sheetHarness()
+  h.api.wire()
+  const file = { token: 'unsaved-take', name: 'Take.m4a' }
+  h.api.open({ status: 'saved', file })
+  let finish
+  h.log.outcome = new Promise((resolve) => { finish = resolve })
+  const save = h.api.use(true)
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(h.api.session(), null)
+  h.log.native({ kind: 'recordAutoStopped', result: { status: 'saved', file } })
+  h.api.open()
+  assert.equal(h.api.session(), null, 'cannot start a second take mid-save')
+  assert.equal(h.log.requests.length, 0)
+  finish('discarded') // processing cancelled, not a request to discard the take
+  await save
+  assert.deepEqual(h.log.acks, [])
+  assert.equal(h.api.session().result.file, file)
+  assert.equal(h.element('impRecordCancel').textContent, 'Discard')
+  h.element('impRecordCancel').onclick()
+  assert.equal(h.api.session(), null)
+  assert.equal(JSON.stringify(h.log.requests), JSON.stringify([['incomingDone', { token: file.token }]]))
+  h.api.open()
+  assert.equal(h.api.session().result, undefined)
+})
+
+test('Record waits for host recovery, including when a share is already open', async () => {
+  const h = sheetHarness()
+  const file = { token: 'recover-001' }
+  h.context.keylightIncomingFile.recoverRecording = Promise.resolve(file)
+  vm.runInContext('activeSongImport = {}', h.context)
+  h.api.wire()
+  assert.equal(h.element('impRecord').disabled, true)
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(h.element('impRecord').disabled, false)
+  assert.equal(h.log.opened, 0)
+  assert.equal(h.log.requests.length, 0)
+  vm.runInContext('activeSongImport = null', h.context)
+  h.api.open()
+  assert.equal(h.api.session().result.file, file)
 })
 
 test('iOS asks for the recording type before handing it off to the importer', async () => {

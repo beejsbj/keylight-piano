@@ -1,3 +1,18 @@
+# Built-in songs
+
+After adding or changing any built-in song, run these three. They only write the files named:
+
+- `node tools/songs/durations.mjs` adds missing lengths to `renderer/song-durations.js`
+- `node tools/songs/ranges.mjs` writes `renderer/song-ranges.js` (for the "Fits my keyboard" filter)
+- `node tools/covers/prints.js` writes `renderer/cover-prints.js`
+
+## Keylight Originals
+
+The six modern pieces are plain note data in `tools/songs/originals.mjs`. Change them there, never in the XML, then run
+`node tools/songs/originals.mjs`. If the length changed, delete the song's line in `song-durations.js` first. Every note stays
+within C3 to B4 (24 keys) and the hands never meet. Record new pieces in `LICENSES/original-songs.md` and in both notices files.
+`scripts/test-song-licences.js` checks all of this.
+
 # Adding Mutopia pieces
 
 The free library (`renderer/songs-mutopia.js`) is made of MIDI files from the

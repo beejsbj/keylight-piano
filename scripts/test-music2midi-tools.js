@@ -112,6 +112,19 @@ test('the files the app serves, the manifest entries and the packagers agree', (
   assert.match(read('main.js'), /process\.resourcesPath, 'music2midi-models'/)
 })
 
+test('distribution does not stage a developer cache without explicit opt-in', () => {
+  const tool = path.join(ROOT, 'scripts', 'cover-models.js')
+  const tmp = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'cover-skip-'))
+  try {
+    const destination = path.join(tmp, 'bundle')
+    const env = { ...process.env, KEYLIGHT_INCLUDE_COVER_MODELS: '0', KEYLIGHT_ONNX_DIR: tmp }
+    execFileSync(process.execPath, [tool, 'stage', destination], { env, stdio: 'pipe' })
+    assert.equal(fs.existsSync(destination), false)
+    fs.mkdirSync(destination)
+    assert.throws(() => execFileSync(process.execPath, [tool, 'stage', destination], { env, stdio: 'pipe' }), /pre-staged/)
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }) }
+})
+
 test('model files and the model cache stay out of git', () => {
   for (const file of ['tools/music2midi/.cache/onnx/encoder.onnx', 'tools/music2midi/.cache/onnx/manifest.json', 'some/where/model.onnx']) {
     execFileSync('git', ['check-ignore', '-q', file], { cwd: ROOT })

@@ -1,0 +1,118 @@
+/* Results by bar (#results.by-bar): the results of a song. The score as one large number with its stars, the bars that need work, a
+   chart of every bar, a scale for each hand, then one main button. Lessons, courses, exercises and games keep the ring (studio.css, which is
+   linked after this file: a rule here needs html:root and .by-bar to win). */
+.rb-top, .rb-panels { display: none; }
+html:root #results.by-bar:not(.watched) .rb-top { grid-area: top; display: flex; align-items: center; justify-content: space-between; gap: var(--s3); min-width: 0; }
+html:root #results.by-bar:not(.watched) .rb-panels { grid-area: panels; display: grid; gap: var(--s3); align-content: start; min-width: 0; }
+
+html:root #results.by-bar:not(.watched) .results-inner {
+  width: min(560px, 100%); display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: var(--s4); row-gap: 0; align-items: start; align-content: start;
+  grid-template-areas: "top top" "score stars" "lead lead" "panels panels" "details details" "acc acc" "cards cards" "hands hands" "act act";
+  padding: var(--s2) var(--s4) 0; text-align: left; overscroll-behavior: contain;
+}
+#results.by-bar :is(.results-kicker, .results-head, .results-skip, .results-ring svg, .results-sub, .results-best, #resClose) { display: none !important; }
+html:root #results.by-bar:not(.watched, .show-details) :is(.results-acc, .results-cards, .results-hands, #resWatch, #resPractice) { display: none; }
+
+#rbTitle { min-width: 0; margin: 0; font-family: var(--title-serif, var(--serif)); font-size: var(--fs-title); font-weight: 600; line-height: 1.2; letter-spacing: -.01em; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+#rbClose { flex: none; width: 44px; height: 44px; border-radius: 50%; background: var(--accent-soft); color: var(--muted); }
+#rbClose svg { width: 18px; height: 18px; }
+
+html:root #results.by-bar:not(.watched) .results-ring { grid-area: score; width: auto; height: auto; margin: var(--s2) 0 0; }
+html:root #results.by-bar:not(.watched) .ring-label { position: static; display: block; }
+html:root #results.by-bar:not(.watched) .results-big { font-family: var(--title-serif, var(--serif)); font-size: calc(64px * min(var(--ts), 1.2)); font-weight: 600; line-height: 1.05; letter-spacing: -.03em; min-width: 3.1ch; }
+html:root #results.by-bar:not(.watched) .results-stars { grid-area: stars; align-self: center; justify-content: flex-start; margin: var(--s2) 0 0; gap: var(--s1); }
+html:root #results.by-bar:not(.watched) .rstar { width: 32px; height: 32px; }
+html:root #results.by-bar:not(.watched) .results-lead { grid-area: lead; display: block; max-width: none; margin: 0 0 var(--s4); font-family: var(--font); font-size: var(--fs-body); font-weight: 450; color: var(--muted); }
+
+.rb-panel { padding: var(--s4); border-radius: var(--r-md); background: var(--surface); min-width: 0; }
+.rb-panel.hidden { display: none; }
+.rb-head { margin: 0; font-family: var(--font); font-size: var(--fs-headline); font-weight: 650; line-height: 1.3; letter-spacing: -.005em; }
+.rb-text { margin: 2px 0 0; color: var(--muted); font-size: var(--fs-sub); line-height: 1.4; }
+.rb-chart { margin-top: var(--s4); }
+.rb-cols { display: flex; align-items: stretch; height: 88px; }
+.rb-cols i { position: relative; flex: 1 1 0; min-width: 0; border-radius: 3px; background: rgba(242, 239, 232, .07); }
+.rb-cols i::after { content: ""; position: absolute; inset: auto 0 0; height: var(--h, 0); border-radius: inherit; background: #7b7e88; }
+.rb-cols i.weak::after { background: var(--ivory); }
+.rb-cols i.rest { background: none; box-shadow: inset 0 -2px 0 var(--line-strong); }
+.rb-cols i.unplayed { background: none; box-shadow: inset 0 0 0 1px var(--line-strong); }
+.rb-nums { position: relative; height: calc(var(--fs-caption) * 1.5); margin-top: var(--s1); color: var(--muted); font-size: var(--fs-caption); line-height: 1.5; font-variant-numeric: tabular-nums; }
+.rb-nums span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+.rb-nums .weak { color: var(--text); font-weight: 700; }
+.rb-note { margin: var(--s1) 0 0; color: var(--muted); font-size: var(--fs-caption); }
+
+html:root #results.by-bar:not(.watched) .results-timing:not(.hidden) { display: block; margin: 0; max-width: none; font-size: var(--fs-body); font-weight: 600; line-height: 1.4; text-wrap: pretty; }
+.rb-scale { margin-top: var(--s3); display: grid; grid-template-columns: max-content minmax(0, 1fr); column-gap: var(--s3); }
+.rb-scale[hidden] { display: none; }
+.rb-hand { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: center; min-height: 32px; }
+.rb-hand b { font-size: var(--fs-sub); font-weight: 500; color: var(--text); }
+.rb-track { position: relative; height: 4px; margin-inline: 7px; border-radius: 2px; background: rgba(242, 239, 232, .12); }
+.rb-track::before { content: ""; position: absolute; left: 50%; top: -5px; bottom: -5px; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--faint); }
+.rb-track i { position: absolute; top: 50%; width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%; box-shadow: 0 0 0 3px var(--surface); }
+.rb-hand.left i { background: var(--left); }
+.rb-hand.right i { background: var(--right); }
+.rb-ends { grid-column: 2; display: flex; justify-content: space-between; color: var(--muted); font-size: var(--fs-caption); }
+
+html:root #results.by-bar:not(.watched).show-details .results-acc { grid-area: acc; margin: var(--s4) 0 var(--s2); max-width: none; }
+html:root #results.by-bar:not(.watched) .results-cards { grid-area: cards; margin: 0 0 var(--s2); text-align: center; }
+html:root #results.by-bar:not(.watched) .results-hands { grid-area: hands; margin: 0; }
+html:root #results.by-bar:not(.watched) .results-details { grid-area: details; display: block; justify-self: start; height: 44px; min-height: 44px; margin: var(--s1) 0; padding-inline: 0 var(--s4); }
+html:root #results.by-bar:not(.watched) .results-actions { grid-area: act; width: auto; justify-content: stretch; padding: var(--s2) 0 var(--s3); }
+/* On a short screen a two-row footer would cover the explanation and Details.
+   Only pin it when there's a tall single column, on an opaque background. */
+html:root #results.rb-full .results-rail { display: none; }
+@media (max-height: 520px) and (orientation: landscape) {
+  /* The right column can scroll for several screens. Keep the score beside its heading. */
+  #results.rb-full:not(.by-bar, .watched) .results-ring { align-self: start; margin-top: var(--s4); }
+}
+@media (max-width: 899px) and (min-height: 521px) {
+  html:root #results.by-bar:not(.watched, .show-details).rb-full .results-actions {
+    position: sticky; bottom: 0; z-index: 2; margin-inline: calc(var(--s4) * -1); padding-inline: var(--s4); background: #0a0b0f;
+  }
+  html:root:not(.studio) #results.by-bar:not(.watched, .show-details).rb-full .results-actions { background: var(--bg-deep); }
+}
+html:root #results :is(#rbTitle, #resHead) { margin-inline: -4px; padding-inline: 4px; }
+html:root #results :is(#rbTitle, #resHead):focus-visible { outline: 2px solid var(--accent-hi); outline-offset: -2px; }
+html:root #results #rbClose:focus-visible { outline-offset: -3px; }
+@media (forced-colors: active) {
+  html:root #results :is(#rbTitle, #resHead):focus-visible { outline-color: Highlight; }
+}
+@media (max-width: 340px) { html:root #results.by-bar:not(.watched) .results-actions .primary { font-size: var(--fs-body); padding-inline: var(--s2); } }
+html:root #results.by-bar:not(.watched) .results-actions > .ghost { flex: 1 1 calc(50% - var(--s2)); }
+html:root #results.by-bar:not(.watched) .results-actions > :is(#resWatch, #resPractice) { order: 1; }
+html:root #results.playing .rb-panel { animation: ios-res-in 220ms cubic-bezier(.22, 1, .36, 1) 800ms both; }
+html:root #results.skipped .rb-panel { animation: none; }
+@media (prefers-reduced-motion: reduce) { html:root #results.playing .rb-panel { animation: none; } }
+
+/* room for two columns: the score and the way on at the left, the bars and the hands at the right */
+@media (min-width: 900px), (max-height: 520px) and (min-width: 640px) {
+  html:root #results.by-bar:not(.watched) .results-inner {
+    width: min(960px, 100%); grid-template-columns: auto minmax(0, 1fr) minmax(0, 1.35fr); grid-template-rows: repeat(7, auto) 1fr;
+    grid-template-areas: "top top top" "score stars panels" "lead lead panels" "details details panels" "acc acc panels" "cards cards panels" "hands hands panels" "act act panels";
+  }
+  html:root #results.by-bar:not(.watched) .rb-panels { margin-left: var(--s4); }
+  html:root #results.by-bar:not(.watched) .rb-top { margin-bottom: var(--s4); }
+  html:root #results.by-bar:not(.watched) .results-ring, html:root #results.by-bar:not(.watched) .results-stars { margin-top: 0; }
+  html:root #results.by-bar:not(.watched) .results-actions { align-self: start; }
+}
+@media (min-width: 900px) and (min-height: 521px) {
+  html:root #results.by-bar:not(.watched) .results-big { font-size: calc(88px * min(var(--ts), 1.2)); }
+  .rb-cols { height: 128px; }
+  .rb-panel { padding: var(--s5); }
+  #rbTitle { font-size: var(--fs-display); }
+}
+/* a phone on its side */
+@media (max-height: 520px) {
+  html:root #results.by-bar:not(.watched) .results-inner { padding-top: 0; margin-block: 0 auto; }
+  html:root #results.by-bar:not(.watched) .rb-top { margin-bottom: var(--s1); }
+  html:root #results.by-bar:not(.watched) .results-big { font-size: calc(48px * min(var(--ts), 1.2)); }
+  html:root #results.by-bar:not(.watched) .rstar { width: 26px; height: 26px; }
+  html:root #results.by-bar:not(.watched) .results-lead { margin-bottom: var(--s1); font-size: var(--fs-sub); }
+  .rb-panels { gap: var(--s2); }
+  .rb-panel { padding: var(--s2) var(--s3); }
+  .rb-chart { margin-top: var(--s2); } .rb-cols { height: 52px; }
+  .rb-scale { margin-top: 0; }
+  html:root #results.by-bar:not(.watched) .results-timing:not(.hidden) { font-size: var(--fs-sub); }
+}
+@media (forced-colors: active) {
+  .rb-cols i { border: 1px solid GrayText; } .rb-cols i::after { background: CanvasText; } .rb-cols i.weak::after { background: Highlight; } .rb-track, .rb-track::before { background: GrayText; } .rb-hand i { background: Highlight; }
+}

@@ -10,17 +10,21 @@ const { test } = require('node:test')
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
-const { spawn, execFileSync } = require('node:child_process')
+const { spawn, execFileSync, spawnSync } = require('node:child_process')
 const bridgeModule = require('../renderer/airwave-bridge.cjs')
 
 const ROOT = path.join(__dirname, '..')
 const mac = process.platform === 'darwin' && process.arch === 'arm64'
-const OUT = path.join(ROOT, 'native', 'build', 'darwin-arm64')
-const HELPER = path.join(OUT, 'keylight-leap-helper')
+const linuxFixture = process.platform === 'linux' && ['arm64', 'x64'].includes(process.arch) && spawnSync('cc', ['--version']).status === 0
+const OUT = path.join(ROOT, 'native', 'build', linuxFixture ? 'linux-fixture' : 'darwin-arm64')
+const HELPER = path.join(OUT, linuxFixture ? 'keylight-leap-helper-test' : 'keylight-leap-helper')
 const FIXTURE_LIB = path.join(OUT, 'libLeapC-fixture.dylib')
-const skip = mac ? false : 'the native helper is built and tested on Apple-silicon macOS only'
+const skip = mac || linuxFixture ? false : 'needs Apple silicon or a Linux C fixture toolchain'
 
-if (mac) execFileSync('sh', [path.join(ROOT, 'native', 'build.sh'), '--fixture'], { stdio: 'pipe' })
+if (!skip) {
+  process.umask(0o022) // start fixtures with ordinary, trusted directories even on a group-writable CI host
+  execFileSync('sh', [path.join(ROOT, 'native', 'build.sh'), '--fixture'], { stdio: 'pipe' })
+}
 
 // ---- independent LEAP_HAND layout (offsets from the binding, not from the header) --------
 const HAND = 1084, DIGIT = 184, BONE = 44, FIRST_DIGIT = 120
@@ -39,26 +43,38 @@ function hand({ type, confidence, tips }) {
   })
   return b
 }
-function framesFile(frames) {
+function framesFile(t, frames) {
   const parts = []
   for (const hands of frames) {
     const n = Buffer.alloc(4); n.writeUInt32LE(hands.length); parts.push(n, ...hands.map(hand))
   }
-  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'keylight-fake-')), 'frames.bin')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'keylight-fake-'))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  const file = path.join(dir, 'frames.bin')
   fs.writeFileSync(file, Buffer.concat(parts))
   return file
 }
 const pose = (rightIndexX) => ({ type: 1, confidence: 0.97, tips: [[-60, 90, 10], [rightIndexX, 22, 5], [40, 80, 5], [60, 80, 5], [80, 80, 5]] })
 
-function lines(env, ms = 4000) {
-  return new Promise((resolve) => {
-    const child = spawn(HELPER, [], { env: { ...env, PATH: process.env.PATH }, stdio: ['ignore', 'pipe', 'pipe'] })
-    let out = '', err = ''
-    child.stdout.on('data', (d) => { out += d })
+// 'exit' may arrive before the last pipe read. Wait for close, including
+// when we end discovery ourselves on seeing the runtime line.
+function runHelper(file, env, ms, stopAtRuntime = false, launch = spawn) {
+  return new Promise((resolve, reject) => {
+    const child = launch(file, [], { env: { ...env, PATH: process.env.PATH }, stdio: ['ignore', 'pipe', 'pipe'] })
+    let raw = '', err = ''
+    child.stdout.on('data', (d) => {
+      raw += d
+      if (stopAtRuntime && !child.killed && /^\{"t":"runtime",[^\n]*\}\n/m.test(raw)) child.kill()
+    })
     child.stderr.on('data', (d) => { err += d })
-    const timer = setTimeout(() => child.kill(), ms)
-    child.on('exit', (code) => { clearTimeout(timer); resolve({ code, err, messages: out.trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)), raw: out }) })
+    const timer = setTimeout(() => child.kill('SIGKILL'), ms)
+    child.once('error', (error) => { clearTimeout(timer); reject(error) })
+    child.once('close', (code) => { clearTimeout(timer); resolve({ code, err, raw }) })
   })
+}
+async function lines(env, ms = 4000) {
+  const result = await runHelper(HELPER, env, ms)
+  return { ...result, messages: result.raw.trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) }
 }
 
 test('compiled helper uses the structure sizes derived from the LeapC binding', { skip }, async () => {
@@ -89,9 +105,9 @@ test('real helper reports a missing Ultraleap runtime on this machine', { skip }
   assert.equal(JSON.stringify(search).includes('definitely'), false)   // the override path is never reported
 })
 
-test('fixture frames travel helper -> bridge -> tracker -> calibration -> coaching', { skip }, async () => {
+test('fixture frames travel helper -> bridge -> tracker -> calibration -> coaching', { skip }, async (t) => {
   const { createLeapTracker } = await import('../renderer/leap.js')
-  const frames = framesFile([[pose(0)], [pose(0)], [{ type: 0, confidence: 0.9, tips: pose(0).tips }, pose(0)], [pose(0)]])
+  const frames = framesFile(t, [[pose(0)], [pose(0)], [{ type: 0, confidence: 0.9, tips: pose(0).tips }, pose(0)], [pose(0)]])
   let clock = 5000
   const incoming = []
   const bridge = bridgeModule.createAirwaveBridge({ spawn, findHelper: () => HELPER,
@@ -104,6 +120,7 @@ test('fixture frames travel helper -> bridge -> tracker -> calibration -> coachi
   const states = []
   let whileStreaming = null
   const tracker = createLeapTracker({ transport: nativeTransport(api), now: () => clock, onState: (s) => { states.push(s); if (s === 'streaming' && !whileStreaming) whileStreaming = tracker.describe() }, setTimer: () => 1, clearTimer: () => {} })
+  t.after(() => { tracker.stop(); bridge.stop() })
   tracker.start()
   try {
     await new Promise((resolve, reject) => {
@@ -137,6 +154,33 @@ test('fixture frames travel helper -> bridge -> tracker -> calibration -> coachi
   assert.equal(bridge.running(), false)
 })
 
+test('all ten tips keep their labels when hand order and thumb-to-pinky X order change', { skip, timeout: 10000 }, async (t) => {
+  // The ROLI sensor can report larger X on the right thumb than the pinky.
+  // Neither array order nor X order determines handedness or finger number.
+  const left = { type: 0, confidence: 0.94, tips: pose(35).tips.map(([x, y, z]) => [x + 160, y, z]) }
+  const hand = pose(20)
+  const right = { ...hand, tips: hand.tips.map(([x, y, z]) => [-160 - x, y, z]) }
+  const flipped = { ...hand, tips: hand.tips.map(([x, y, z]) => [-160 + x, y, z]) }
+  const input = [[left, right], [right, left], [flipped], [], [left], [left, flipped]]
+  const frames = framesFile(t, input)
+  const received = []
+  await new Promise((resolve, reject) => {
+    const bridge = bridgeModule.createAirwaveBridge({ spawn, findHelper: () => HELPER,
+      env: { KEYLIGHT_LEAPC_PATH: FIXTURE_LIB, KEYLIGHT_FAKE_FRAMES: frames, PATH: process.env.PATH },
+      send(m) {
+        if (m.t === 'frame') received.push(m)
+        if (m.t === 'service' && m.state === 'lost') resolve()
+        if (m.t === 'exit') reject(new Error('Helper exited before completing the hand sequence'))
+      } })
+    t.after(() => bridge.stop())
+    assert.ok(bridge.start().ok)
+  })
+  assert.deepEqual(received, input.map((hands, index) => ({
+    t: 'frame', ts: 1000000 + index * 11111, fps: 90,
+    hands: hands.map(({ type, confidence, tips }) => ({ side: type === 0 ? 'left' : 'right', conf: confidence, tips }))
+  })))
+})
+
 test('calibrated fixture fingertips attribute a middle key to the suggested finger, advisory only', { skip }, async () => {
   const [{ createLeapTracker, makeCalibration, liftDirection }, { attributeFingering }] = await Promise.all([import('../renderer/leap.js'), import('../renderer/coaching.js')])
   let clock = 1000
@@ -165,14 +209,37 @@ test('calibrated fixture fingertips attribute a middle key to the suggested fing
   assert.equal(ask('right', 2).reason, 'low-confidence')
 })
 
-test('fixture device codes: Stereo IR 170 and unknown classes are reported without serial numbers', { skip }, async () => {
-  const frames = framesFile([])
+test('fixture device codes: Stereo IR 170 and unknown classes are reported without serial numbers', { skip }, async (t) => {
+  const frames = framesFile(t, [])
   const sir = await lines({ KEYLIGHT_LEAPC_PATH: FIXTURE_LIB, KEYLIGHT_FAKE_FRAMES: frames }, 3000)
   assert.equal(sir.messages.find((m) => m.t === 'device').class, 'SIR170')
   const other = await lines({ KEYLIGHT_LEAPC_PATH: FIXTURE_LIB, KEYLIGHT_FAKE_FRAMES: frames, KEYLIGHT_FAKE_DEVICE_TYPE: '9999' }, 3000)
   assert.deepEqual(other.messages.find((m) => m.t === 'device'), { t: 'device', state: 'attached', streaming: true, class: 'unknown', typeCode: 0x9999, identified: true })
   assert.equal(sir.raw.includes('serial'), false)
   assert.equal(/\/Users|\/Applications|fixture/.test(sir.raw), false)
+})
+
+test('a silent tracking service cannot leave the helper running after its reader disappears', { skip }, async (t) => {
+  const child = spawn(HELPER, [], { stdio: ['ignore', 'pipe', 'ignore'],
+    env: { KEYLIGHT_LEAPC_PATH: FIXTURE_LIB, KEYLIGHT_FAKE_NOT_RUNNING: '1', PATH: process.env.PATH } })
+  const timer = setTimeout(() => child.kill('SIGKILL'), 5000)
+  t.after(() => {
+    clearTimeout(timer)
+    if (child.exitCode === null && child.signalCode === null) child.kill()
+  })
+  let raw = ''
+  child.stdout.setEncoding('utf8')
+  child.stdout.on('data', (data) => {
+    raw += data
+    // Drop the reader after the last message. No frames or errors follow.
+    if (raw.includes('"state":"not_running"')) child.stdout.destroy()
+  })
+  const code = await new Promise((resolve, reject) => {
+    child.once('error', reject)
+    child.once('close', resolve)
+  })
+  assert.match(raw, /"state":"not_running"/)
+  assert.equal(code, 0, 'helper should exit on its own even while no messages are being written')
 })
 
 test('a library that loads but whose service is not running is reported', { skip }, async () => {
@@ -213,10 +280,69 @@ test('bridge start reports no-helper, refuses double start, drops oversized line
   assert.equal(bridge.running(), false)
 })
 
+test('a renderer crash or page replacement ends tracking even without pagehide', () => {
+  const { PassThrough } = require('node:stream')
+  const { EventEmitter } = require('node:events')
+  const owner = new EventEmitter(), messages = []
+  let helper, stops = 0
+  const bridge = bridgeModule.createAirwaveBridge({
+    owner, findHelper: () => '/test/helper', send: (msg) => messages.push(msg),
+    spawn() {
+      helper = new EventEmitter()
+      helper.stdout = new PassThrough()
+      helper.kill = () => { stops++ }
+      return helper
+    }
+  })
+  for (const event of ['render-process-gone', 'did-navigate', 'destroyed']) {
+    assert.ok(bridge.start().ok)
+    owner.emit('did-navigate-in-page')
+    assert.equal(bridge.running(), true)
+    owner.emit(event)
+    assert.equal(bridge.running(), false, event)
+    helper.stdout.write('{"t":"service","state":"connected"}\n')
+    helper.emit('close', 0)
+    bridge.stop()
+  }
+  assert.equal(stops, 3)
+  assert.deepEqual(messages, [])
+})
+
+test('a fast helper exit drains the final diagnostic before retry and cannot feed a new attempt', () => {
+  const { PassThrough } = require('node:stream')
+  const { EventEmitter } = require('node:events')
+  const children = [], sent = []
+  const bridge = bridgeModule.createAirwaveBridge({
+    spawn() {
+      const child = new EventEmitter()
+      child.stdout = new PassThrough()
+      child.kill = () => {}
+      children.push(child)
+      return child
+    }, findHelper: () => '/test/helper', send: (msg) => sent.push(msg)
+  })
+  bridge.start()
+  const first = children[0]
+  first.stdout.write('{"t":"runtime","state":')
+  first.emit('exit', 3, null)
+  first.stdout.end('"missing","tried":[],"seen":[]}\n')
+  first.emit('close', 3, null)
+  assert.deepEqual(sent.map((msg) => msg.t), ['runtime', 'exit'])
+  assert.equal(sent[0].state, 'missing')
+  assert.equal(sent[1].code, 3)
+  assert.equal(bridge.running(), false)
+  bridge.start()
+  first.stdout.emit('data', '{"t":"service","state":"lost"}\n')
+  assert.equal(sent.length, 2, 'no messages after exit')
+  children[1].stdout.write('{"t":"service","state":"connected"}\n')
+  assert.equal(sent.at(-1).state, 'connected')
+  bridge.stop()
+})
+
 // ---- discovery against controlled folders (test-only helper build with redirectable roots) ----
 const TEST_HELPER = path.join(OUT, 'keylight-leap-helper-test')
 function world() {
-  const base = fs.realpathSync(fs.mkdtempSync('/tmp/kl-'))
+  const base = fs.realpathSync(fs.mkdtempSync(path.join(mac ? '/tmp' : os.tmpdir(), 'kl-')))
   const apps = path.join(base, 'Applications'), lib = path.join(base, 'Library')
   fs.mkdirSync(apps); fs.mkdirSync(lib)
   const env = { KEYLIGHT_TEST_APPS_ROOT: apps, KEYLIGHT_TEST_LIB_ROOT: lib, PATH: process.env.PATH }
@@ -225,18 +351,29 @@ function world() {
 function put(dir, name = 'libLeapC.dylib') {
   fs.mkdirSync(dir, { recursive: true })
   fs.copyFileSync(FIXTURE_LIB, path.join(dir, name))
+  fs.chmodSync(path.join(dir, name), 0o755)
   return path.join(dir, name)
 }
-function discover(env) {
-  return new Promise((resolve) => {
-    const child = spawn(TEST_HELPER, [], { env, stdio: ['ignore', 'pipe', 'ignore'] })
-    let out = ''
-    const finish = () => { clearTimeout(timer); child.kill(); resolve(out.split('\n').filter((l) => l.startsWith('{')).map((l) => JSON.parse(l)).find((m) => m.t === 'runtime')) }
-    const timer = setTimeout(finish, 5000)
-    child.stdout.on('data', (d) => { out += d; if (out.includes('"t":"runtime"') && out.endsWith('\n')) finish() })
-    child.on('exit', () => { clearTimeout(timer); resolve(out.split('\n').filter((l) => l.startsWith('{')).map((l) => JSON.parse(l)).find((m) => m.t === 'runtime')) })
-  })
+async function discover(env, launch = spawn) {
+  const { code, err, raw } = await runHelper(TEST_HELPER, env, 5000, true, launch)
+  const line = raw.split('\n').find((l) => l.startsWith('{"t":"runtime",'))
+  assert.ok(line, 'No runtime message from the helper, exit ' + code + ' ' + err)
+  return JSON.parse(line)
 }
+
+test('fixture discovery waits for the runtime line even when exit precedes the final bytes', async () => {
+  const { EventEmitter } = require('node:events')
+  const child = new EventEmitter()
+  child.stdout = new EventEmitter()
+  child.stderr = new EventEmitter()
+  child.kill = () => {}
+  const reading = discover({}, () => child)
+  child.stdout.emit('data', '{"t":"hello"}\n{"t":"runtime",')
+  child.emit('exit', 3)
+  child.stdout.emit('data', '"state":"missing"}\n')
+  child.emit('close', 3)
+  assert.deepEqual(await reading, { t: 'runtime', state: 'missing' })
+})
 
 test('discovery finds a normal install in each known layout and refuses untrusted ones', { skip }, async () => {
   const w = world()
@@ -319,7 +456,7 @@ test('an override that is cut off or relative is rejected, never loaded shortene
   } finally { w.cleanup() }
 })
 
-test('ACL write grants are refused and the loader search path cannot supply the library', { skip }, async () => {
+test('ACL write grants are refused and the loader search path cannot supply the library', { skip: !mac && 'uses macOS ACLs and dyld' }, async () => {
   const w = world()
   try {
     const dir = path.join(w.apps, 'Ultraleap Hand Tracking.app', 'Contents', 'Frameworks')
@@ -492,6 +629,13 @@ test('diagnostics sanitiser drops unknown fields, home paths, user names and bad
   assert.equal(bridgeModule.macMajor('24.1.0'), '15')
   assert.equal(bridgeModule.macMajor('25.5.0'), '26')
   assert.equal(bridgeModule.macMajor('19.0'), null)
+  assert.equal(bridgeModule.macMajor('27.0.0', '27.0.1'), '27')
+  assert.equal(bridgeModule.macMajor('26.0.1', '27.0'), '27')
+  assert.equal(bridgeModule.macMajor('27.0.0'), null, 'do not extrapolate new Darwin releases')
+  assert.equal(bridgeModule.macMajor('25.0.0', '16.0'), '26', 'ignore the compatibility version')
+  for (const bad of ['27malformed', '27.0\nuser', '27.1.0; extra', '27.2.3.4', '999', '05.1']) {
+    assert.equal(bridgeModule.macMajor('unknown', bad), null)
+  }
 })
 
 test('every extension field applies the account-name filter before reaching a report', async () => {
@@ -508,6 +652,25 @@ test('every extension field applies the account-name filter before reaching a re
   }
 })
 
+test('automatic Mac recovery checks drivers and services without accessing the installed apps', async () => {
+  const calls = []
+  let reads = 0
+  const files = new Proxy({}, { get() { reads++; throw new Error('unexpected filesystem scan') } })
+  const result = await bridgeModule.collectDiagnostics({
+    platform: 'darwin', fs: files, getSystemVersion: () => '27.0.1',
+    execFile(file, args, opts, cb) {
+      calls.push(file)
+      if (file === '/bin/ps') return cb(null, 'libtrack_server\n')
+      cb(new Error('driver probe unavailable'))
+    }
+  })
+  assert.deepEqual(calls, ['/usr/bin/systemextensionsctl', '/bin/ps'])
+  assert.deepEqual(result.processes, ['libtrack_server'])
+  assert.equal(result.extensions, null)
+  assert.equal(result.installed, null)
+  assert.equal(reads, 0)
+})
+
 test('collector runs fixed absolute commands without a shell and degrades each failed probe to not available', async () => {
   const calls = []
   const execFile = (file, args, opts, cb) => {
@@ -515,13 +678,16 @@ test('collector runs fixed absolute commands without a shell and degrades each f
     if (file === '/bin/ps') return cb(new Error('timed out'))
     cb(null, SYSEXT)
   }
-  const got = await bridgeModule.collectDiagnostics({ execFile, fs, platform: 'darwin', release: '24.2.0', user: 'jane', now: () => 0 })
+  const got = await bridgeModule.collectDiagnostics({ execFile, fs, includeInstalled: true, platform: 'darwin', release: '24.2.0', user: 'jane', now: () => 0 })
   assert.deepEqual(calls.map((c) => c[0]), ['/usr/bin/systemextensionsctl', '/bin/ps'])
   assert.ok(calls.every((c) => c[2] > 0 && c[2] <= 5000))
   assert.equal(got.os, 'mac'); assert.equal(got.macos, '15')
+  const field = { execFile, fs, platform: 'darwin', release: '27.0.0', user: 'jane', now: () => 0 }
+  assert.equal((await bridgeModule.collectDiagnostics({ ...field, getSystemVersion: () => '27.0.1' })).macos, '27')
+  assert.equal((await bridgeModule.collectDiagnostics({ ...field, getSystemVersion() { throw new Error('unavailable') } })).macos, null)
   assert.equal(got.extensions.length, 5); assert.equal(got.processes, null)
   assert.ok(Array.isArray(got.installed))
-  const throwing = await bridgeModule.collectDiagnostics({ execFile: () => { throw new Error('ENOENT') }, fs: { opendirSync: () => { throw new Error('x') } }, platform: 'darwin', release: '23.0.0' })
+  const throwing = await bridgeModule.collectDiagnostics({ includeInstalled: true, execFile: () => { throw new Error('ENOENT') }, fs: { opendirSync: () => { throw new Error('x') } }, platform: 'darwin', release: '23.0.0' })
   assert.deepEqual(throwing, { os: 'mac', macos: '14', extensions: null, processes: null, installed: [], services: null })
   const win = await bridgeModule.collectDiagnostics({ execFile: (f, a, o, cb) => cb(null, f.endsWith('sc.exe') ? 'SERVICE_NAME: LeapService\n STATE : 4  RUNNING\n' : '"LeapSvc.exe","1"\n'), fs, platform: 'win32', env: { SystemRoot: 'C:\\Windows' } })
   assert.deepEqual(win, { os: 'windows', macos: null, extensions: null, processes: ['LeapSvc.exe'], installed: null, services: [{ name: 'LeapService', state: 'RUNNING' }] })
@@ -595,4 +761,213 @@ test('the card names the most likely fix the diagnostics support', async () => {
   assert.match(report, /Readiness: Service running/)
   assert.match(airwaveReport({ version: 't', platform: 'Mac', leap: desc, diagnostics: { os: 'mac', macos: null, extensions: null, processes: null, installed: null, services: null } }), /Camera driver extensions .*: Not available/)
   assert.match(airwaveReport({ version: 't', platform: 'Mac', leap: desc }), /Driver and program checks: Not run/)
+})
+
+const ROLI_APP = 'ROLI Airwave Control.app'
+const ROLI_FRAMEWORK = ROLI_APP + '/Contents/Helpers/com.roli.airwave.service.app/Contents/Frameworks/LeapC.framework'
+
+test('ROLI discovery prefers the service framework, supports versioned binaries and rejects an escaping alias', { skip }, async () => {
+  const w = world()
+  try {
+    const framework = path.join(w.apps, ROLI_FRAMEWORK)
+    const versions = path.join(framework, 'Versions')
+    const file = put(path.join(versions, '7.8.0'), 'LeapC')
+    const other = put(path.join(w.apps, 'Ultraleap Hand Tracking Service.app/Contents/LeapSDK/lib'))
+    const check = async (label) => {
+      const loaded = await discover(w.env)
+      assert.equal(loaded.from, label)
+      assert.equal(bridgeModule.sanitize(loaded).from, label)
+    }
+    await check('roli-airwave')
+    fs.symlinkSync('7.8.0', path.join(versions, 'Current'))
+    fs.symlinkSync('Versions/Current/LeapC', path.join(framework, 'LeapC'))
+    await check('roli-airwave')
+    fs.chmodSync(file, 0o666)
+    await check('service-app')
+    fs.unlinkSync(file)
+    fs.symlinkSync(other, file)
+    await check('service-app')
+    fs.unlinkSync(file)
+    fs.unlinkSync(path.join(versions, 'Current'))
+    const newest = put(path.join(versions, '7.10.1'), 'LeapC')
+    await check('roli-airwave')
+    fs.unlinkSync(newest)
+    // macOS frameworks also use single-letter versions. The finder already
+    // reports these, even when both normal framework symlinks are absent.
+    fs.unlinkSync(path.join(framework, 'LeapC'))
+    put(path.join(versions, 'A'), 'LeapC')
+    await check('roli-airwave')
+    assert.equal((await discover({ ...w.env, KEYLIGHT_LEAPC: other })).from, 'override')
+  } finally { w.cleanup() }
+})
+
+test('the framework search reports only real binaries in the service, including the tester’s 7.8.0 layout', () => {
+  const w = world()
+  try {
+    const framework = path.join(w.apps, ROLI_FRAMEWORK)
+    const file = path.join(framework, 'Versions/7.8.0/LeapC')
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.writeFileSync(file, '')
+    fs.symlinkSync('7.8.0', path.join(framework, 'Versions/Current'))
+    fs.symlinkSync('Versions/Current/LeapC', path.join(framework, 'LeapC'))
+    fs.writeFileSync(path.join(w.apps, ROLI_APP, 'LeapC'), '')
+    fs.symlinkSync(os.homedir(), path.join(framework, 'Versions/8.0'))
+    const installed = bridgeModule.findCandidates({ fs, roots: [[w.apps, '/Applications', true]] })
+    const diag = bridgeModule.sanitizeDiagnostics({ installed })
+    assert.deepEqual(diag.installed, [{ path: '/Applications/' + ROLI_APP, libs: ['/Applications/' + ROLI_FRAMEWORK + '/Versions/7.8.0/LeapC'] }])
+    assert.equal(bridgeModule.sanitize({ t: 'runtime', state: 'loaded', from: 'roli-airwave' }).from, 'roli-airwave')
+  } finally { w.cleanup() }
+})
+
+test('a busy Applications folder cannot hide the known ROLI service from a bounded diagnostic search', () => {
+  const w = world()
+  try {
+    const file = path.join(w.apps, ROLI_FRAMEWORK, 'Versions/7.8.0/LeapC')
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.writeFileSync(file, '')
+    let reads = 0
+    // Enumerate only unrelated entries in the generic search. Exact system
+    // paths remain available, just as on a Mac with a very large Applications folder.
+    const busy = { lstatSync: fs.lstatSync, opendirSync(dir, options) {
+      if (dir !== w.apps) return fs.opendirSync(dir, options)
+      return { readSync() { reads++; return { name: 'Other-' + reads, isDirectory: () => false } }, closeSync() {} }
+    } }
+    const found = () => bridgeModule.findCandidates({ fs: busy, roots: [[w.apps, '/Applications', true]], now: () => 0 })
+    assert.deepEqual(found(), [{ path: '/Applications/' + ROLI_APP, libs: ['/Applications/' + ROLI_FRAMEWORK + '/Versions/7.8.0/LeapC'] }])
+    assert.ok(reads < 4000)
+    const bundle = path.join(w.apps, ROLI_APP)
+    fs.renameSync(bundle, bundle + '.other')
+    fs.symlinkSync(bundle + '.other', bundle)
+    assert.deepEqual(found(), [], 'the fast path must not enter a symlinked application')
+  } finally { w.cleanup() }
+})
+
+test('only LeapC settings and the native loader environment reach the helper', () => {
+  const { EventEmitter } = require('node:events')
+  const expected = { PATH: '/bin', SystemRoot: 'C:\\Windows', ProgramFiles: 'C:\\Program Files',
+    KEYLIGHT_LEAPC: '/system/LeapC', KEYLIGHT_LEAPC_PATH: '/test/LeapC', KEYLIGHT_FAKE_POSE: '/test/pose' }
+  const env = Object.freeze({ ...expected, KEYLIGHT_RELEASE_TOKEN: 'unrelated', KEYLIGHT_FAKE_OTHER: 'other',
+    HOME: '/private', DYLD_LIBRARY_PATH: '/ignored', NODE_OPTIONS: '--inspect' })
+  let handed
+  const bridge = bridgeModule.createAirwaveBridge({ env, findHelper: () => '/helper', send() {},
+    spawn(file, args, options) {
+      handed = options.env
+      return Object.assign(new EventEmitter(), { kill() {}, stdout: new (require('node:stream').PassThrough)() })
+    } })
+  assert.equal(bridge.start().ok, true)
+  bridge.stop()
+  assert.deepEqual(handed, expected)
+})
+
+test('service presence is exact and minimal, failures are unknown, and an old result cannot leak into a later connection', async () => {
+  const raw = ['/Applications/ROLI Airwave Control.app/Contents/MacOS/ROLI Airwave Control',
+    '/usr/lib/libtrack_server', '/Users/me/personal', 'libtrack_server_test', 'com.roli.airwave.service.backup'].join('\n')
+  assert.ok(bridgeModule.parseProcessNames(raw).includes('libtrack_server'))
+  const execFile = (file, args, opts, cb) => {
+    assert.equal(file, '/bin/ps')
+    assert.deepEqual(args, ['-axo', 'comm='])
+    assert.ok(opts.timeout <= 4000 && !opts.shell)
+    cb(null, raw)
+  }
+  assert.deepEqual(await bridgeModule.trackingServices(execFile), { roli: false, ultraleap: true })
+  assert.deepEqual(await bridgeModule.trackingServices((f, a, o, cb) => cb(null, '/system/com.roli.airwave.service\nlibtrack_server_other')), { roli: true, ultraleap: false })
+  assert.equal(await bridgeModule.trackingServices(() => { throw Error('unavailable') }), null)
+  const { EventEmitter } = require('node:events')
+  const pending = [], events = []
+  const bridge = bridgeModule.createAirwaveBridge({ findHelper: () => '/helper', send: (msg) => events.push(msg),
+    spawn: () => Object.assign(new EventEmitter(), { kill() {}, stdout: new (require('node:stream').PassThrough)() }),
+    probeServices: () => new Promise((resolve) => pending.push(resolve)) })
+  bridge.start(); bridge.stop(); bridge.start()
+  pending[0]({ roli: true, ultraleap: true })
+  pending[1]({ roli: true, ultraleap: false })
+  await new Promise((ok) => setImmediate(ok))
+  assert.deepEqual(events, [{ t: 'services', roli: true, ultraleap: false }])
+  bridge.stop()
+})
+
+test('a process inside the ROLI service bundle is not a competing Ultraleap installation', async () => {
+  const service = '/Applications/ROLI Airwave Control.app/Contents/Helpers/com.roli.airwave.service.app/Contents/MacOS/'
+  const probe = (lines) => bridgeModule.trackingServices((f, a, o, cb) => cb(null, lines))
+  for (const executable of ['com.roli.airwave.service', 'Airwave Service', 'libtrack_server']) {
+    const process = service + executable
+    assert.deepEqual(await probe(process), { roli: true, ultraleap: false })
+    assert.deepEqual(bridgeModule.parseProcessNames(process), ['com.roli.airwave.service'])
+    assert.deepEqual(await probe(process + '\n/usr/bin/libtrack_server'), { roli: true, ultraleap: true })
+  }
+  assert.deepEqual(await probe('/Users/me' + service + 'Airwave Service'), { roli: false, ultraleap: false })
+  assert.deepEqual(await probe(service + 'nested/other'), { roli: false, ultraleap: false })
+})
+
+test('a protected macOS process can have a short parenthesized name in ps', async () => {
+  const { readiness, airwaveReport } = await import('../renderer/airwave-source.js')
+  const probe = (output) => bridgeModule.trackingServices((f, a, o, cb) => cb(null, output))
+  const shortened = '(com.roli.airwave)'
+  const limited = shortened + '\n(libtrack_server)\n(unknown)\n'
+  assert.deepEqual(await probe(limited), { roli: null, ultraleap: true })
+  assert.deepEqual(await probe('/other/(libtrack_server)\n(libtrack_serverx)'), { roli: false, ultraleap: false })
+  assert.deepEqual(await probe(limited + 'com.roli.airwave.service'), { roli: true, ultraleap: true })
+  const processes = bridgeModule.parseProcessNames(limited)
+  assert.deepEqual(processes, [shortened, 'libtrack_server'])
+  const mac = { os: 'mac', processes }
+  const desc = { state: 'connected', native: { runtime: 'roli-airwave', services: await probe(limited) } }
+  for (const diag of [null, mac]) {
+    const help = readiness(desc, 'Mac', diag).action
+    assert.match(help, /libtrack_server/)
+    assert.doesNotMatch(help, /start the ROLI tracking service/i)
+  }
+  const report = airwaveReport({ version: 'test', platform: 'Mac', leap: desc, diagnostics: mac })
+  assert.match(report, /com\.roli\.airwave\.service seen: Unknown, libtrack_server seen: Yes/)
+  const inconclusive = { ...mac, processes: [shortened], extensions: [{ state: 'activated enabled' }] }
+  const other = { state: 'connected', native: { runtime: 'service-app' } }
+  assert.doesNotMatch(readiness(other, 'Mac', inconclusive).action, /quit \(com\.roli/)
+})
+
+test('ROLI guidance separates absent services, competition and real tracking', async () => {
+  const { readiness, airwaveReport } = await import('../renderer/airwave-source.js')
+  const diag = { os: 'mac', macos: '26', processes: ['ROLI Airwave Control', 'com.roli.airwave.service', 'libtrack_server'], extensions: [] }
+  const desc = { state: 'connected', native: { runtime: 'roli-airwave', device: null } }
+  assert.match(readiness(desc, 'Mac', diag).action, /libtrack_server/)
+  const conflict = readiness({ ...desc, state: 'service-down', native: { ...desc.native, services: { roli: false, ultraleap: true } } }, 'Mac').action
+  assert.match(conflict, /libtrack_server/)
+  assert.match(conflict, /com\.roli\.airwave\.service/)
+  assert.match(readiness({ ...desc, state: 'service-down' }, 'Mac', { ...diag, processes: ['ROLI Airwave Control'] }).action, /com\.roli\.airwave\.service/)
+  assert.doesNotMatch(readiness(desc, 'Mac', { ...diag, processes: ['com.roli.airwave.service'] }).action, /quit|start Ultraleap|reinstall the tracking software/i)
+  assert.match(readiness(desc, 'Mac', { ...diag, processes: [], extensions: [{ state: 'activated waiting for user' }] }).action, /ROLI Airwave Control Extensions/)
+  const working = { ...desc, state: 'streaming', lastFrameAgeMs: 1, framesWithHands: 1, currentFingers: 10 }
+  assert.equal(readiness(working, 'Mac', diag).code, 'tracking')
+  assert.equal(readiness({ ...working, currentFingers: 0 }, 'Mac', diag).code, 'no-hands')
+  const report = airwaveReport({ version: 'test', platform: 'Mac', leap: desc, diagnostics: diag })
+  assert.match(report, /ROLI Airwave Control .*LeapC/)
+  assert.match(report, /libtrack_server/)
+  assert.doesNotMatch(report, /quit com\.roli|public Ultraleap runtime can read it/i)
+})
+
+test('Mac diagnostics keep both tracking services and never tell Airwave users to quit the ROLI service', async () => {
+  const { readiness, airwaveReport, noDeviceGuidance } = await import('../renderer/airwave-source.js')
+  const roli = 'com.roli.airwave.service', ultra = 'libtrack_server'
+  const crowded = [...Array.from({ length: 20 }, (_, i) => 'ROLI utility ' + i), '/usr/lib/' + ultra, '/Applications/' + roli]
+  const processes = bridgeModule.parseProcessNames(crowded.join('\n'))
+  assert.equal(processes.length, 12)
+  assert.ok(processes.includes(roli) && processes.includes(ultra))
+
+  const mac = { os: 'mac', macos: '26', extensions: [{ state: 'activated enabled' }], processes: [roli] }
+  assert.doesNotMatch(noDeviceGuidance(mac) || '', /quit com\.roli/)
+  assert.doesNotMatch(readiness({ state: 'connected', route: 'websocket' }, 'Mac', mac).action, /quit com\.roli/)
+  const desc = { state: 'connected', native: { runtime: 'service-app', services: { roli: true, ultraleap: false } } }
+  for (const diag of [null, mac, { ...mac, processes }]) {
+    const action = readiness(desc, 'Mac', diag).action
+    assert.match(action, /Ultraleap.*LeapC.*ROLI Airwave Control/)
+    assert.doesNotMatch(action, /quit com\.roli|stop the ROLI/i)
+  }
+  assert.match(readiness(desc, 'Mac', { ...mac, processes }).action, /libtrack_server/)
+  assert.match(readiness({ ...desc, state: 'service-down' }, 'Mac', mac).action, /LeapC.*ROLI Airwave Control/)
+  assert.doesNotMatch(airwaveReport({ version: 'test', platform: 'Mac', leap: desc, diagnostics: mac }), /quit com\.roli/)
+  const override = { ...desc, native: { ...desc.native, runtime: 'override' } }
+  assert.match(readiness(override, 'Mac', mac).action, /custom LeapC/i)
+  const roliDown = { ...desc, native: { runtime: 'roli-airwave', services: { roli: false, ultraleap: false } } }
+  assert.match(readiness(roliDown, 'Mac').action, /com\.roli\.airwave\.service/)
+  assert.doesNotMatch(readiness(roliDown, 'Mac').action, /ROLI.s service is responding/)
+  const stalled = readiness({ ...roliDown, state: 'service-down' }, 'Mac', mac)
+  assert.match(stalled.action, /running.*did not respond/)
+  assert.doesNotMatch(stalled.action, /^Start the ROLI/)
 })

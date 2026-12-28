@@ -95,6 +95,62 @@ async function main() {
   const make = async (songs, storage, progressOnly = false) => (await (progressOnly ? createProgressOnlyBackup : createBackup)({ songs, storage: new MemoryStorage(storage), now: WHEN })).blob
 
   // ---------- recordings stay ----------
+  await check('same notes, different recordings: compare every byte and preserve both on request', async () => {
+    for (const which of ['longer', 'same length', 'equal']) {
+      const local = new Uint8Array(1024 * 1024 + 9)
+      const remote = new Uint8Array(local.length + Number(which === 'longer'))
+      if (which !== 'equal') remote[remote.length - 1] = 77
+      const audio = (data) => new File([data], 'take.m4a', { type: 'audio/mp4' })
+      const db = database([record('imp-a', { audio: audio(local) })])
+      const blob = await make([record('imp-a', { audio: audio(remote) })], {})
+      const seen = {}
+      await restoreWith(blob, { storage: new MemoryStorage(), choice: RESTORE_KEEP_BOTH, db }, seen)
+      const changed = which !== 'equal'
+      assert.equal(seen.summary.conflicts, Number(changed), which)
+      assert.equal(seen.summary.same, Number(!changed), which)
+      assert.equal(db.db.size, changed ? 2 : 1)
+      const last = async (item) => new Uint8Array(await item.audio.slice(-1).arrayBuffer())[0]
+      assert.equal(await last(db.db.get('imp-a')), 0)
+      if (changed) {
+        assert.equal(await last([...db.db.values()][1]), 77)
+        assert.ok(restoreText(seen.summary).lines.some(s => s.includes('recording')))
+      }
+    }
+  })
+
+  await check('keep both assigns bookmarks and cover scores to the restored copy', async () => {
+    const { makeBookmark, usable } = await import(root('bookmarks.js'))
+    const db = database([record('imp-a', { title: 'Local song' })])
+    const song = record('imp-a')
+    const mark = makeBookmark('Start', { from: 0, to: null, loop: { a: null, b: null, on: false }, hand: 'both', rate: 1, mode: 'PLAY' }, song)
+    const marks = 'lumi.bookmarks.imported:imp-a', score = 'lumi.best.imported:imp-a.cover-v1.medium.36-84'
+    const storage = new MemoryStorage({ [score]: '2' })
+    const blob = await make([song], { [marks]: JSON.stringify([mark]), [score]: '4' })
+    await restoreWith(blob, { storage, choice: RESTORE_KEEP_BOTH, db })
+    const copy = [...db.db.values()][1]
+    assert.equal(storage.getItem(marks), null)
+    assert.equal(storage.getItem(score), '2')
+    const restored = JSON.parse(storage.getItem(marks.replace('imp-a', copy.id)))
+    assert.equal(restored[0].name, 'Start')
+    assert.equal(usable(restored[0], copy), true)
+    assert.equal(storage.getItem(score.replace('imp-a', copy.id)), '4')
+  })
+
+  await check('keep both merges Practice by level, preserves latest activity and is idempotent', () => {
+    const stats = (best, lastLevel, lastAt, plays, extra = {}) => JSON.stringify({ v: 1, items: { ear: { best, lastLevel, lastAt, plays }, ...extra } })
+    const a = stats({ 1: 0.1, 2: 1 }, 2, 20, 2)
+    const b = stats({ 1: 1, 2: 0.2, 3: 0.4 }, 3, 10, 4, { echo: { best: { 1: 0.5 }, plays: 1, lastLevel: 1, lastAt: 5 } })
+    const next = mergedStorageValue('lumi.practice', a, b)
+    assert.deepEqual(JSON.parse(next).items.ear, { best: { 1: 1, 2: 1, 3: 0.4 }, lastLevel: 2, lastAt: 20, plays: 4 })
+    assert.equal(JSON.parse(next).items.echo.best[1], 0.5)
+    assert.equal(mergedStorageValue('lumi.practice', next, b), null)
+  })
+
+  await check('refuse song counts and duplicate IDs the restore reader cannot accept', async () => {
+    await assert.rejects(make(Array.from({ length: 5001 }, (_, i) => record('s' + i)), {}), /5,?000/)
+    await assert.rejects(make([record('song'), record('song')], {}), /twice/)
+  })
+
   await check('a progress-only restore keeps the recording already on this device for the same song, and leaves other songs alone', async () => {
     const mine = new File([bytes], 'mine.m4a', { type: 'audio/mp4' })
     const other = new File([bytes.slice(0, 10)], 'other.m4a', { type: 'audio/mp4' })
@@ -298,6 +354,94 @@ async function main() {
   })
 
   // ---------- atomic ----------
+  await check('Replace cannot overwrite a recording, edit or progress that arrived during the question', async () => {
+    const audio = (value) => new File([Uint8Array.of(value)], 'take.m4a', { type: 'audio/mp4' })
+    for (const kind of ['new song', 'title', 'recording', 'progress', 'deleted']) {
+      const before = record('imp-race', { audio: audio(1) })
+      const db = database(kind === 'new song' ? [] : [before])
+      const storage = new MemoryStorage({ 'lumi.streak.count': '4' })
+      const file = await make([before], { 'lumi.streak.count': '4' })
+      let updates = 0
+      const choice = (summary) => {
+        updates++
+        assert.equal(summary.conflicts, 0)
+        if (kind === 'progress') storage.setItem('lumi.streak.count', '27')
+        else if (kind === 'deleted') db.db.delete(before.id)
+        else db.db.set(before.id, kind === 'title' ? { ...before, title: 'Edited' } : { ...before, audio: audio(2) })
+        return RESTORE_REPLACE
+      }
+      await assert.rejects(restoreWith(file, { db, storage, choice }), /changed.*backup/i, kind)
+      assert.equal(updates, 1)
+      assert.equal(db.calls.saves, 0)
+      assert.equal(storage.getItem('lumi.streak.count'), kind === 'progress' ? '27' : '4')
+      if (kind === 'recording' || kind === 'new song') assert.deepEqual([...new Uint8Array(await db.db.get(before.id).audio.arrayBuffer())], [2])
+    }
+  })
+
+  await check('a progress-only replacement can keep a newer local recording, and unrelated changes do not block it', async () => {
+    const before = record('imp-race')
+    const db = database([before]), storage = new MemoryStorage()
+    const localAudio = new Blob([bytes], { type: 'audio/mp4' })
+    const file = await make([before], { 'lumi.streak.count': '4' }, true)
+    const result = await restoreWith(file, { db, storage, choice: () => {
+      db.db.set(before.id, { ...before, audio: localAudio })
+      storage.setItem('lumi.best.s', '3')
+      return RESTORE_REPLACE
+    } })
+    assert.ok(result.restored)
+    assert.equal(db.db.get(before.id).audio, localAudio)
+    assert.equal(storage.getItem('lumi.best.s'), '3')
+  })
+
+  await check('a song saved after the last read cannot be overwritten by a pending restore batch', async () => {
+    const original = globalThis.indexedDB
+    try {
+      for (const choice of [RESTORE_REPLACE, RESTORE_KEEP_BOTH]) {
+        const writes = [], storage = new MemoryStorage({ 'lumi.best.s': '2' })
+        const file = await make([record('imp-same')], { 'lumi.best.s': '3' })
+        globalThis.indexedDB = { open() {
+          const req = { result: { close() {}, transaction() {
+            const t = { objectStore: () => ({ put: (song) => { writes.push(song.title); return {} } }),
+              abort: () => { t.aborted = true } }
+            setImmediate(() => t.aborted ? t.onabort?.() : t.oncomplete?.())
+            return t
+          } } }
+          setImmediate(() => req.onsuccess())
+          return req
+        } }
+        await assert.rejects(restoreBackup(asFile(file), {
+          storage, listSongs: async () => [], choose: () => choice,
+          saveSongs: async (...args) => {
+            await importer.saveImported(record('imp-same', { title: 'Just recorded' }))
+            return importer.saveImportedBatch(...args)
+          }
+        }), /changed.*backup/i)
+        assert.deepEqual(writes, ['Just recorded'])
+        assert.equal(storage.getItem('lumi.best.s'), '2')
+      }
+    } finally {
+      if (original === undefined) delete globalThis.indexedDB
+      else globalThis.indexedDB = original
+    }
+  })
+
+  await check('a failed restore undoes its own changes without undoing progress saved in the meantime', async () => {
+    for (const choice of [RESTORE_REPLACE, RESTORE_KEEP_BOTH]) {
+      const db = database([]), storage = new MemoryStorage({ 'lumi.best.a': '1', 'lumi.best.b': '2' })
+      const file = await make([record('imp-race')], { 'lumi.best.a': '3', 'lumi.best.b': '4', 'lumi.best.c': '2' })
+      db.saveSongs = async () => {
+        assert.equal(storage.getItem('lumi.best.a'), '3')
+        storage.setItem('lumi.best.a', '5')
+        storage.removeItem('lumi.best.b')
+        throw Error('disk full')
+      }
+      await assert.rejects(restoreWith(file, { db, storage, choice }), /disk full/)
+      assert.equal(storage.getItem('lumi.best.a'), '5')
+      assert.equal(storage.getItem('lumi.best.b'), null)
+      assert.equal(storage.getItem('lumi.best.c'), null)
+    }
+  })
+
   await check('a failed song save rolls the settings back and writes no song, for replace and for keep both', async () => {
     for (const choice of [RESTORE_REPLACE, RESTORE_KEEP_BOTH]) {
       const storage = new MemoryStorage({ 'lumi.streak.count': '9', 'lumi.best.s': '1' }), before = storage.snapshot()

@@ -185,7 +185,9 @@ export function installBackSwipe(host) {
 }
 
 /* ---------------------------------------------------------------- sheet depth */
-const SHEETS = 'dialog[open]:not(.confirm-dialog), #importSheet:not(.hidden), body.filters-open #filterBar, .guided:not(.hidden) .guided-panel, .cr-sheet'
+// The filter sheet lives inside Songs. Scaling that screen would make its
+// fixed sheet and scrim scroll with the song grid instead of the viewport.
+const SHEETS = 'dialog[open]:not(.confirm-dialog), #importSheet:not(.hidden), .guided:not(.hidden) .guided-panel, .cr-sheet'
 function installSheetDepth() {
   let queued = 0
   const sync = () => {

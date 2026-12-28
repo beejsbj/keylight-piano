@@ -6,8 +6,10 @@
 const root = document.documentElement
 // Illuminated Studio ships as class="studio" on <html> (index.html). It is taken off here, before the first paint, for ?studio=0
 // (before/after screenshots and the regression self-test) and for Android, which keeps its own look (the Android build strips it too).
+// The exception is the opt-in Android Studio beta, whose build marks <html data-studio-beta="1">; ?studio=0 still wins over it.
 const params = new URLSearchParams(location.search)
-if (params.get('studio') === '0' || params.get('platform') === 'android' || /Android/i.test(navigator.userAgent)) root.classList.remove('studio')
+const beta = root.dataset?.studioBeta === '1'
+if (params.get('studio') === '0' || (!beta && (params.get('platform') === 'android' || /Android/i.test(navigator.userAgent)))) root.classList.remove('studio')
 const readChoice = () => { try { return (JSON.parse(localStorage.getItem('lumi.settings')) || {}).fx } catch (_e) { return undefined } }
 const transparencyOff = matchMedia('(prefers-reduced-transparency: reduce)')
 let chosen = readChoice()

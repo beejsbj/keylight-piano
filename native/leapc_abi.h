@@ -10,6 +10,7 @@
 #ifndef KEYLIGHT_LEAPC_ABI_H
 #define KEYLIGHT_LEAPC_ABI_H
 #include <stdint.h>
+#include <stddef.h>
 
 #pragma pack(push, 1)
 typedef struct { float x, y, z; } LEAP_VECTOR;
@@ -62,6 +63,15 @@ _Static_assert(sizeof(LEAP_TRACKING_EVENT) == 48, "LEAP_TRACKING_EVENT size");
 _Static_assert(sizeof(LEAP_CONNECTION_MESSAGE) == 20, "LEAP_CONNECTION_MESSAGE size");
 _Static_assert(sizeof(LEAP_DEVICE_EVENT) == 20, "LEAP_DEVICE_EVENT size");
 _Static_assert(sizeof(LEAP_DEVICE_INFO) == 60, "LEAP_DEVICE_INFO size");
+/* Check the actual reads too. A reordered struct can have the right total size. */
+_Static_assert(offsetof(LEAP_TRACKING_EVENT, nHands) == 32 && offsetof(LEAP_TRACKING_EVENT, pHands) == 36 &&
+               offsetof(LEAP_TRACKING_EVENT, framerate) == 44, "tracking event offsets");
+_Static_assert(offsetof(LEAP_HAND, type) == 8 && offsetof(LEAP_HAND, confidence) == 12, "hand identity offsets");
+_Static_assert(offsetof(LEAP_HAND, thumb.distal.next_joint) == 268 &&
+               offsetof(LEAP_HAND, index.distal.next_joint) == 452 &&
+               offsetof(LEAP_HAND, middle.distal.next_joint) == 636 &&
+               offsetof(LEAP_HAND, ring.distal.next_joint) == 820 &&
+               offsetof(LEAP_HAND, pinky.distal.next_joint) == 1004, "fingertip offsets");
 
 /* eLeapRS */
 #define LEAP_RS_SUCCESS 0u

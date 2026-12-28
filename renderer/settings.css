@@ -3,6 +3,59 @@
    .cam-help markup is kept as the rows, so every control id and behaviour stays. The jump chips only show in the wide layout. */
 
 #settingsJump { display: none; }
+#screen-settings .setting-row > .mini-btn {
+  max-width: 100%; height: auto; min-height: 44px; padding-block: 6px; white-space: normal; overflow-wrap: anywhere;
+}
+#airCard [hidden] { display: none; }
+#airCard .setting-row > span:last-child { min-width: 0; overflow-wrap: anywhere; }
+#airCard .setting > select { max-width: 68%; }
+/* Service names and the three calibration steps need to stay legible while playing. */
+#airCard #airHelp {
+  max-width: 76ch; font-size: var(--fs-body); line-height: 1.45;
+  color: var(--text); overflow-wrap: anywhere; text-wrap: pretty;
+}
+#airCard #airStatus[data-state="tracking"] { color: var(--ok); }
+#airCard #airStatus:is([data-state="no-device"], [data-state="service-down"], [data-state="runtime-missing"],
+  [data-state="unreachable"], [data-state="no-helper"], [data-state="quiet"]) { color: var(--warn); font-weight: 600; }
+#airCard .setting-row { flex-wrap: wrap; gap: var(--s2); }
+#airCard .mini-btn, #airCard .cam-actions button {
+  min-height: 44px; height: auto; max-width: 100%; padding-block: 6px; white-space: normal; overflow-wrap: anywhere;
+}
+#airCard .air-cal-actions { flex-wrap: wrap; justify-content: flex-end; gap: var(--s2); }
+/* Walk the keys: a count, the piano row and one line of news. The picture is decoration, the text says the same. */
+#airCard #airWalkPanel { padding: 0 var(--s4) var(--s3); font-size: var(--fs-sub); line-height: 1.45; }
+#airCard .air-walk-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s2) var(--s3); }
+#airCard #airWalkCount { font-size: var(--fs-body); font-weight: 600; font-variant-numeric: tabular-nums; }
+#airCard #airWalkKeys { margin-block: var(--s2); }
+#airCard #airWalkKeys svg { display: block; width: 100%; height: auto; max-height: 104px; }
+#airCard #airWalkPanel p { margin: 0; max-width: 76ch; overflow-wrap: anywhere; text-wrap: pretty; }
+#airCard #airWalkLeft { color: var(--muted); font-variant-numeric: tabular-nums; }
+#airCard #airWalkNote:not(:empty) { font-size: var(--fs-body); }
+#airCard #airWalkLive:not([hidden]) + #airWalkNote:not(:empty) { margin-top: var(--s2); }
+#airCard .air-key { stroke: var(--bg-deep); stroke-width: .8; }
+#airCard .air-key.white { fill: var(--text); fill-opacity: .82; }
+#airCard .air-key.black { fill: var(--surface-3); }
+#airCard .air-key.white.done { fill: var(--ok); fill-opacity: 1; }
+#airCard .air-key.white.skipped, #airCard .air-key.white.outside { fill-opacity: .3; }
+#airCard .air-key.next { fill: var(--right); fill-opacity: 1; }
+#airCard .air-next { fill: var(--bg-deep); stroke: var(--text); stroke-width: 1.9; }
+#airCard #airCheckRow { align-items: baseline; }
+#airCard #airResult, #airCard #airWaiting { flex: 1 1 260px; justify-content: flex-start; text-align: start; line-height: 1.4; }
+#airCard #airWaiting { color: var(--muted); }
+#airCard #airKeyCheck { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+#airCard #airKeyCheck[data-result="matched"] { color: var(--ok); }
+#airCard #airKeyCheck[data-result="missed"] { color: var(--warn); }
+#airCard #airTotals { font-variant-numeric: tabular-nums; color: var(--muted); }
+#airCard #airCountsRow { min-height: calc(44px + 2 * var(--s3)); }
+#airRecovery { padding: 0 var(--s4) var(--s3); font-size: var(--fs-sub); line-height: 1.5; color: var(--muted); overflow-wrap: anywhere; }
+#airMacSteps { padding-inline-start: 1.4em; margin: 0 0 var(--s3); }
+#airMacSteps li + li { margin-top: var(--s2); }
+#airCard .air-retry-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
+#airCard #airRetry[aria-disabled="true"] {
+  color: var(--muted); background: var(--surface-2); cursor: not-allowed; box-shadow: none; transform: none;
+}
+#screen-settings #airHeading { flex-wrap: wrap; gap: var(--s2); }
+#screen-settings #airHeading:focus-visible { outline: 2px solid var(--left); outline-offset: 4px; border-radius: var(--r-xs); }
 
 #screen-settings .settings-grid { display: block; column-count: auto; max-width: 680px; margin: 0 auto; padding-bottom: var(--s7); }
 #screen-settings .settings-grid > .settings-card, #screen-settings .settings-grid > .settings-group { margin: 0 0 var(--s2); break-inside: auto; }
@@ -45,7 +98,7 @@
 #screen-settings details.diag-fold { margin-top: var(--s2); background: var(--surface); border-radius: var(--r-md); box-shadow: inset 0 0 0 1px var(--line); padding: 0 var(--s4); }
 #screen-settings details.diag-fold > summary { min-height: var(--row); display: flex; align-items: center; justify-content: space-between; }
 
-/* the cards that keep their own surface (camera, Airwave, Support Keylight, Support my device) */
+/* the cards that keep their own surface (camera, Airwave, Support my device and others) */
 #screen-settings .settings-card.cam-card, #screen-settings .settings-card.device-card, #screen-settings .settings-card.support-card {
   background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); border-radius: var(--r-md); padding: var(--s4); margin: var(--s5) 0 var(--s2);
 }
@@ -98,10 +151,6 @@
 .notices-body .notices-wait { color: var(--faint); margin: 0; }
 .notices-body:focus-visible { outline: 0; box-shadow: inset 0 0 0 2px var(--accent); }
 .notices-sheet .support-actions .primary { width: 100%; }
-
-/* the More sheet's Edit notes: only inside the sheet (a wide window has the top-bar button) */
-.hud-edit-notes { display: none !important; }
-body[data-screen="play"].hud-more .hud-actions .hud-edit-notes { display: flex !important; }
 
 /* iPhone: the dialogs here are bottom sheets (tokens.css); the sheet may scroll, the primary button stays at the foot */
 @media (max-width: 699px) {

@@ -7,6 +7,7 @@
 // The app owns the player: beginStep({ from, to, hand, mode, rate }) applies those
 // settings and plays. This module owns its dialog, its button in the player bar and its
 // lumi.guided.* keys.
+import { partsSuffix } from './song-parts.js'
 import { KEY, HAND_NAME, readPrefs, songKey, buildCourse, stepsFor, stepLabel, evaluateRun, weakBars, spanLabel, barAt } from './guided-course.js'
 import { el, createGuidedView, paintGuidedSteps, paintSession, paintBookmarks } from './guided-view.js'
 import { dot } from './studio-copy.js'
@@ -61,11 +62,13 @@ export function mountGuided({ getPlayer, getSong, store, beginStep, notice = () 
     return out
   }
 
-  const progressKey = () => KEY + 'progress.' + songKey(song)
+  // another choice of parts is another piece to practise: its progress is kept apart (the file's own parts keep the plain key)
+  const practiceKey = () => songKey(song) + partsSuffix(song.partRoles)
+  const progressKey = () => KEY + 'progress.' + practiceKey()
   const bookmarksKey = () => BOOKMARK_KEY + songKey(song)
-  const sessionKey = () => SESSION_KEY + songKey(song)
-  const weakKey = () => KEY + 'weak.' + songKey(song)
-  const sectionKey = () => KEY + 'section.' + songKey(song)
+  const sessionKey = () => SESSION_KEY + practiceKey()
+  const weakKey = () => KEY + 'weak.' + practiceKey()
+  const sectionKey = () => KEY + 'section.' + practiceKey()
   const progressOf = (key) => store.get(progressKey(), {})[key] || {}
   const nextIn = (s, prefs) => { const steps = stepsFor(s, prefs); const p = progressOf(s.key); return steps.find((x) => !(p[x.id] && p[x.id].passed)) || null }
 
@@ -238,7 +241,11 @@ export function mountGuided({ getPlayer, getSong, store, beginStep, notice = () 
     if (!name) { marks.msg.textContent = 'Give the bookmark a name first.'; marks.input.focus(); return }
     const r = addBookmark(store.get(bookmarksKey(), []), makeBookmark(name, currentSetup(p), song))
     if (!r.ok) { marks.msg.textContent = 'You can keep ' + MAX_BOOKMARKS + ' bookmarks for a song. Delete one to save another.'; return }
-    store.set(bookmarksKey(), r.list)
+    if (store.set(bookmarksKey(), r.list) === false) {
+      marks.msg.textContent = 'Could not save this bookmark. Try again.'
+      marks.input.focus()
+      return
+    }
     nameDirty = false
     render()
     marks.msg.textContent = 'Saved ' + name + '.'
@@ -247,8 +254,11 @@ export function mountGuided({ getPlayer, getSong, store, beginStep, notice = () 
   function deleteBookmark(id) {
     const gone = readBookmarks(store.get(bookmarksKey(), [])).find((b) => b.id === id)
     const rest = removeBookmark(store.get(bookmarksKey(), []), id)
-    if (rest.length) store.set(bookmarksKey(), rest)
-    else store.remove(bookmarksKey())
+    const written = rest.length ? store.set(bookmarksKey(), rest) : store.remove(bookmarksKey())
+    if (written === false) {
+      marks.msg.textContent = 'Could not delete this bookmark. Try again.'
+      return
+    }
     render()
     marks.msg.textContent = gone ? 'Deleted ' + gone.name + '.' : ''
     marks.input.focus()

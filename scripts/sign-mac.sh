@@ -54,7 +54,15 @@ ID=$(security find-identity -v -p codesigning "$KC" | awk -F'"' '/Developer ID A
 echo "Signing as: $ID"
 
 # Executables get the entitlements; libraries are signed plainly (entitlements mean nothing on a dylib).
-sign_exe() { codesign --force --timestamp --options runtime --entitlements "$ENT" --keychain "$KC" -s "$ID" "$1"; }
+sign_exe() {
+  local rights="$ENT"
+  case "$1" in
+    */keylight-leap-helper) rights="${ENT:h}/mac-airwave-entitlements.plist" ;;
+    */Helpers/Keylight\ Link.app|*/Helpers/Keylight\ Link.app/Contents/MacOS/Keylight\ Link)
+      rights="${ENT:h}/mac-link-entitlements.plist" ;;
+  esac
+  codesign --force --timestamp --options runtime --entitlements "$rights" --keychain "$KC" -s "$ID" "$1"
+}
 sign_lib() { codesign --force --timestamp --options runtime --keychain "$KC" -s "$ID" "$1"; }
 xattr -cr "$APP"
 # 1. every Mach-O file (checked with `file`, whatever its name or mode), deepest first;

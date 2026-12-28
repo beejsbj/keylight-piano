@@ -94,14 +94,44 @@ async function main() {
     })
   }
   const DRAFT = (track, slot, pitch = 60, bars = 2) => ({ v: 1, track, slot, at: 5, clip: { lengthBeats: 4 * bars, events: [{ t: 0, dur: 1, pitch, vel: 90, lift: 64, g: [] }] } })
-  const mount = (initial) => {
+  const mount = (initial, setupStore) => {
     const { doc, win } = makeDocument()
     const root = new El('div', doc)
     const store = makeStore(initial)
+    setupStore?.(store)
     const handle = J.mountJam(root, { audio: audioDeps(), store, lights: null, exit() {} })
     return { doc, win, root, store, handle }
   }
   const banner = (root) => root.find((e) => e.getAttribute('aria-label') === 'Unfinished loop')[0]
+
+  // Pointer and keyboard gestures on a pad share a single sounding voice.
+  {
+    const { handle, root, doc, win } = mount({})
+    const pad = root.find((e) => e.className === 'jam-pad')[0]
+    const touch = (pointerId) => pad.dispatch('pointerdown', { pointerId, button: 0 })
+    const down = () => handle.state().heldNotes
+    touch(1); touch(2)
+    ok(down() === 1, 'a second touch on the same pad does not retrigger it')
+    pad.dispatch('lostpointercapture', { pointerId: 1 })
+    ok(down() === 1, 'the other touch is still sounding')
+    pad.dispatch('keydown', { key: ' ' }); pad.dispatch('pointercancel', { pointerId: 2 })
+    ok(down() === 1, 'a typed press owns the last voice after the pointer is cancelled')
+    pad.dispatch('blur')
+    ok(down() === 0, 'blur releases a typed press')
+    touch(3); win.dispatch('blur')
+    ok(down() === 0, 'window blur also releases touch')
+    touch(3); handle.noteOn(60, 90, 2); handle.noteOn(60, 90, 3)
+    ok(down() === 3, 'touch and two hardware channels stay independent after blur')
+    handle.noteOff(60, 64, 2)
+    ok(down() === 2, 'one key-up does not silence another channel')
+    doc.hidden = true; doc.visibilityState = 'hidden'; doc.dispatch('visibilitychange')
+    ok(down() === 0, 'backgrounding stops all live notes')
+    doc.hidden = false; doc.visibilityState = 'visible'; touch(4)
+    ok(down() === 1, 'the same pad can be used after resume')
+    handle.releaseNotes(); pad.dispatch('pointerup', { pointerId: 4 })
+    ok(down() === 0, 'a late key-up after unplug is harmless')
+    handle.destroy()
+  }
 
   // ---- no draft: no banner
   {
@@ -139,6 +169,138 @@ async function main() {
     ok(m.handle.state().session.tracks[0].slots[1], 'went to the first empty slot')
     ok(m.handle.state().session.tracks[0].slots[0].events.length > 1, 'the loop that was there is untouched')
     m.handle.destroy()
+  }
+
+  // Neither a thrown nor a reported failure may discard a recoverable take.
+  for (const failure of ['throw', 'false']) {
+    for (const retry of ['close', 'button', 'pagehide']) {
+      const m = mount({ 'lumi.jam.draft': DRAFT(2, 0) })
+      const real = m.store.set
+      m.store.set = (key, value) => {
+        if (key !== 'lumi.jam') return real(key, value)
+        if (failure === 'throw') throw Error('quota')
+        return false
+      }
+      button(m.root, 'Keep it').click()
+      ok(!banner(m.root).hidden, 'keep retry visible')
+      ok(m.store.data.has('lumi.jam.draft'), 'a failed write keeps the original')
+      button(m.root, 'Retry save').click()
+      eq(m.handle.state().session.tracks[2].slots.filter(Boolean).length, 1, 'a retry never inserts a second copy')
+      if (retry !== 'close') {
+        m.store.set = real
+        if (retry === 'button') button(m.root, 'Retry save').click()
+        else m.win.dispatch('pagehide')
+        ok(banner(m.root).hidden)
+        eq(m.store.data.get('lumi.jam').tracks[2].slots.filter(Boolean).length, 1)
+      }
+      m.handle.destroy()
+      eq(m.store.data.has('lumi.jam.draft'), retry === 'close')
+    }
+  }
+
+  // A queued save must not confirm a Keep that Undo has already reversed.
+  for (const track of [0, 2]) {
+    const draft = DRAFT(track, 0)
+    const m = mount({ 'lumi.jam.draft': draft })
+    const real = m.store.set
+    m.store.set = () => false
+    button(m.root, 'Keep it').click()
+    ok(!button(m.root, 'Undo').disabled)
+    button(m.root, 'Undo').click()
+    m.store.set = real
+    m.win.dispatch('pagehide')
+    eq(m.store.data.get('lumi.jam.draft'), draft, 'Undo keeps the recovery copy after a failed Keep')
+    ok(!m.store.data.get('lumi.jam').keptDraft, 'no marker for a missing destination')
+    ok(!banner(m.root).hidden && !button(m.root, 'Discard').hidden)
+    button(m.root, 'Keep it').click()
+    ok(!m.store.data.has('lumi.jam.draft'))
+    eq(m.store.data.get('lumi.jam').tracks[track].slots[track === 0 ? 1 : 0], draft.clip)
+    m.handle.destroy()
+  }
+  // A write that claims success without saving the clip must not discard the only copy.
+  {
+    const draft = DRAFT(2, 0)
+    const m = mount({ 'lumi.jam.draft': draft })
+    const real = m.store.set
+    m.store.set = () => true
+    button(m.root, 'Keep it').click()
+    eq(m.store.data.get('lumi.jam.draft'), draft)
+    m.store.set = real
+    button(m.root, 'Retry save').click()
+    ok(banner(m.root).hidden && !m.store.data.has('lumi.jam.draft'))
+    eq(m.store.data.get('lumi.jam').tracks[2].slots[0], draft.clip)
+    m.handle.destroy()
+  }
+
+  // The real store blocks writes to a key after a read error until a fresh
+  // read succeeds. A retry of a successful Keep should only need to verify.
+  {
+    const draft = DRAFT(2, 0)
+    const m = mount({ 'lumi.jam.draft': draft })
+    const { get, set } = m.store
+    let failing = true, blocked = false, writes = 0, reads = 0
+    m.store.get = (key, fallback) => {
+      if (key === 'lumi.jam') {
+        reads++
+        blocked = failing
+        if (blocked) return fallback
+      }
+      return get(key, fallback)
+    }
+    m.store.set = (key, data) => {
+      if (key === 'lumi.jam') {
+        if (blocked) return false
+        writes++
+      }
+      return set(key, data)
+    }
+    button(m.root, 'Keep it').click()
+    button(m.root, 'Retry save').click()
+    ok(m.store.data.has('lumi.jam.draft'))
+    failing = false
+    button(m.root, 'Retry save').click()
+    ok(banner(m.root).hidden, 'fresh read recovers from a transient verification error')
+    ok(!m.store.data.has('lumi.jam.draft'))
+    eq(writes, 1, 'never overwrite an already verified loop')
+    ok(reads >= 3)
+    m.handle.destroy()
+  }
+
+  // The two localStorage writes can be separated by a crash or a failed remove.
+  // Reopening must finish cleanup, including when Keep used a different slot.
+  for (const track of [0, 2]) {
+    const draft = DRAFT(track, 0)
+    const m = mount({ 'lumi.jam.draft': draft })
+    m.store.remove = () => false
+    button(m.root, 'Keep it').click()
+    const count = m.handle.state().session.tracks[track].slots.filter(Boolean).length
+    m.handle.destroy()
+    const saved = Object.fromEntries(m.store.data)
+    ok(saved['lumi.jam'] && saved['lumi.jam.draft'], 'failed cleanup leaves both records')
+    let remove
+    const blocked = mount(saved, (store) => {
+      remove = store.remove
+      store.remove = () => { throw Error('cannot remove') }
+    })
+    button(blocked.root, 'Retry save').click()
+    eq(blocked.handle.state().session.tracks[track].slots.filter(Boolean).length, count)
+    ok(blocked.store.data.has('lumi.jam.draft'))
+    blocked.store.remove = remove
+    button(blocked.root, 'Retry save').click()
+    ok(!blocked.store.data.has('lumi.jam.draft'))
+    ok(banner(blocked.root).hidden)
+    blocked.handle.destroy()
+    const resumed = mount(saved)
+    ok(banner(resumed.root).hidden, 'the saved take is not offered twice after a reload')
+    ok(!resumed.store.data.has('lumi.jam.draft'))
+    eq(resumed.handle.state().session.tracks[track].slots.filter(Boolean).length, count)
+    resumed.handle.destroy()
+    for (const other of [DRAFT(track, 0, 62), { ...draft, at: draft.at + 1 }]) {
+      const changed = mount({ ...saved, 'lumi.jam.draft': other })
+      ok(!banner(changed.root).hidden, 'never clear a different unfinished loop')
+      ok(changed.store.data.has('lumi.jam.draft'))
+      changed.handle.destroy()
+    }
   }
 
   // ---- Discard removes it and nothing else changes

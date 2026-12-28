@@ -21,7 +21,9 @@ import { TOUCH } from '../platform.js'
 import { haptic } from '../haptics.js'
 import { caps, dot, starSlots, starsShown, up } from '../studio-copy.js'
 // an overlay (setup/connect, a dialog) is open over the exercise: its keys belong to the overlay
-const blocked = () => !!(document.getElementById('app')?.inert || document.querySelector('dialog[open]'))
+const blocked = () => !!(document.hidden || document.getElementById('app')?.inert || document.querySelector('dialog[open]'))
+const skipShortcut = (e) => e.repeat || e.isComposing || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey ||
+  e.target?.isContentEditable || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target?.tagName)
 
 const esc = (t) => String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]))
 const NAMES = ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B']
@@ -165,47 +167,43 @@ export function mountExercise(root, { item, deps, host }) {
       pad.parentElement.append(q('[data-ex="acts"]'), pad)
     }
     showNotes(targets)
+    // A pointer and a letter key can own the same note. Only the last release
+    // ends it, including when a pointer is cancelled or the window loses focus.
     const held = new Map()
+    const press = (id, p) => {
+      if (held.has(id)) return
+      const alreadyDown = [...held.values()].includes(p)
+      held.set(id, p)
+      if (!alreadyDown) { setKey(p, 'down', true); pressKey(p) }
+    }
+    const release = (id) => {
+      const p = held.get(id)
+      if (!held.delete(id) || [...held.values()].includes(p)) return
+      setKey(p, 'down', false)
+      releaseKey(p)
+    }
+    const clear = () => { for (const id of held.keys()) release(id) }
     const down = (e) => {
       const k = e.target.closest && e.target.closest('.ex-key')
-      if (!k || e.button > 0) return
+      if (!k || e.button > 0 || blocked()) return
       e.preventDefault()
       const p = Number(k.dataset.p)
       try { k.setPointerCapture(e.pointerId) } catch { /* not needed */ }
-      held.set(e.pointerId, p)
-      k.classList.add('down')
-      pressKey(p)
+      press(e.pointerId, p)
     }
-    const up = (e) => {
-      const p = held.get(e.pointerId)
-      if (p === undefined) return
-      held.delete(e.pointerId)
-      setKey(p, 'down', false)
-      releaseKey(p)
-    }
-    pad.addEventListener('pointerdown', down)
-    pad.addEventListener('pointerup', up)
-    pad.addEventListener('pointercancel', up)
+    on(pad, 'pointerdown', down)
+    for (const event of ['pointerup', 'pointercancel', 'lostpointercapture']) on(pad, event, e => release(e.pointerId))
+    on(window, 'blur', clear)
+    on(document, 'visibilitychange', () => { if (document.hidden) clear() })
     const base = range[0]
-    const typed = new Map()
     on(document, 'keydown', (e) => {
-      if (blocked()) return
-      if (e.repeat || e.metaKey || e.ctrlKey || e.altKey || !(e.code in KEY_SEMIS)) return
-      if (e.target && /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return
+      if (blocked() || skipShortcut(e) || !(e.code in KEY_SEMIS) || !root.contains(pad)) return
       const p = base + KEY_SEMIS[e.code]
       if (p > range[1]) return
       e.preventDefault()
-      typed.set(e.code, p)
-      setKey(p, 'down', true)
-      pressKey(p)
+      press(e.code, p)
     })
-    on(document, 'keyup', (e) => {
-      const p = typed.get(e.code)
-      if (p === undefined) return
-      typed.delete(e.code)
-      setKey(p, 'down', false)
-      releaseKey(p)
-    })
+    on(document, 'keyup', (e) => release(e.code))
   }
 
   /* ----- the result card every exercise ends with ----- */
@@ -366,7 +364,6 @@ export function mountExercise(root, { item, deps, host }) {
       },
       key(e) {
         if (e.key === 'Enter' && !e.repeat) { const b = q('[data-ex="advance"], [data-ex="retry"]'); if (b && document.activeElement !== b) { e.preventDefault(); b.click() } }
-        if (e.key === 'h' || e.key === 'H' ) { if (!e.repeat && !e.metaKey && !e.ctrlKey) { const h = q('[data-ex="hear"]'); if (h) h.click() } }
       },
       state: () => ({ round: st.round, rounds: rounds.length, tryNo: st.attempts.length, played: st.played.length, phase: st.phase }),
       phrase: () => phrase().map((n) => n.p),
@@ -715,7 +712,12 @@ export function mountExercise(root, { item, deps, host }) {
     else if (type === 'rhythm') startRhythm()
     else if (type === 'ear') startEar()
     else if (type === 'sight') startSight()
-    on(document, 'keydown', (e) => { if (!blocked() && run && run.key) run.key(e) }, true)
+    on(document, 'keydown', (e) => {
+      if (blocked() || skipShortcut(e)) return
+      const button = e.target?.closest?.('button, a[href], [role="button"]')
+      if (button && button.dataset.ex !== 'tap' && (e.key === 'Enter' || e.code === 'Space')) return
+      run?.key?.(e)
+    }, true)
     root.querySelector('[data-ex="back"]').onclick = () => { api.destroy(); host.back() }
     const t = q('.ex-title'); if (t && !q('[data-ex="go"],[data-ex="acts"] .primary')) t.focus({ preventScroll: true })
   }

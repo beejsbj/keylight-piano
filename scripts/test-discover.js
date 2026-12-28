@@ -32,6 +32,11 @@ const { pathToFileURL } = require('node:url')
   // other scripts are kept, so a non-Latin search is not an empty search
   assert.equal(D.fold('月光 Sonata'), '月光 sonata')
   assert.deepEqual(D.searchWords('月光'), ['月光'])
+  const activity = { title: 'Your first notes', sub: 'C major scale, one octave' }
+  assert.ok(D.matchesActivity(activity, D.searchWords('MAJOR,   fírst')))
+  assert.ok(D.matchesActivity({ name: 'Find the Key' }, D.searchWords('key—find')))
+  assert.ok(!D.matchesActivity(activity, D.searchWords('major treble')))
+  assert.ok(D.matchesActivity(activity, []))
   assert.equal(D.fold('Лунная'), 'лунная')
   assert.equal(D.fold('مُوسِيقَى'), D.fold('موسيقى'))
   assert.deepEqual(find('dvorak'), ['Slavonic Dance Op. 46 No. 8'])

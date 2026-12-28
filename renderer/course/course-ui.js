@@ -557,7 +557,7 @@ export function mountCourse({ host, homeHost, runItem, goto, notice: rawNotice =
     const card = placementLevels(eng).length ? placementCard(eng, progress, getExperience()) : null
     if (card === 'offer') {
       return box('Already play a little?', 'Take the level exams one after another and start where you fit. Stop whenever you like.',
-        '<button class="ghost" data-act="place-skip">Start from lesson 1</button><button class="primary" data-act="place-find">Find my level</button>')
+        '<button class="ghost" data-act="place-skip">Skip test</button><button class="primary" data-act="place-find">Find my level</button>')
     }
     if (card === 'running') {
       const n = nextPlacementLevel(eng, r)

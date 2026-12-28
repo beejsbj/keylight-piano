@@ -59,7 +59,10 @@ export function createScore(notes) {
   })
 }
 
-export function judgeHit(score, pitch, t) {
+// rate: the speed the song runs at. The windows are song time (a slow run is easier); `ms` keeps the real time you were off by,
+// for the results (timing-coach.js).
+// A loop ends just before `until`. Exclude later candidates before picking the closest repeated pitch.
+export function judgeHit(score, pitch, t, rate = 1, until = Infinity) {
   let best = null, bestDt = Infinity
   const ex = score.expected
   const m = metaOf(score)
@@ -70,13 +73,13 @@ export function judgeHit(score, pitch, t) {
     for (let i = lo; i < ex.length; i++) {
       const e = ex[i]
       const dt = t - e.start
-      if (dt < -WINDOWS.edge) break
+      if (dt < -WINDOWS.edge || e.start >= until) break
       if (e.state !== 'pending' || e.pitch !== pitch) continue
       if (Math.abs(dt) <= WINDOWS.edge && Math.abs(dt) < Math.abs(bestDt)) { best = e; bestDt = dt }
     }
   } else {
     for (const e of ex) {
-      if (e.state !== 'pending' || e.pitch !== pitch) continue
+      if (e.state !== 'pending' || e.pitch !== pitch || e.start >= until) continue
       const dt = t - e.start
       if (Math.abs(dt) <= WINDOWS.edge && Math.abs(dt) < Math.abs(bestDt)) { best = e; bestDt = dt }
     }
@@ -86,6 +89,7 @@ export function judgeHit(score, pitch, t) {
   const a = Math.abs(bestDt)
   const kind = a <= WINDOWS.perfect ? 'perfect' : a <= WINDOWS.good ? 'good' : bestDt < 0 ? 'early' : 'late'
   best.kind = kind
+  best.ms = (bestDt * 1000) / (rate > 0 ? rate : 1)
   score[kind]++
   score.hits++
   score.points += POINTS[kind]
@@ -223,15 +227,28 @@ export function carryOver(oldScore, notes) {
     e.wrong = o.wrong || 0
     if (o.state === 'pending') continue
     e.state = o.state; e.kind = o.kind
+    if (o.ms != null) e.ms = o.ms
     if (o.state === 'skipped') m.skipped++
     const h = fresh.hands[e.hand === 'left' ? 'left' : 'right']
     if (o.state === 'hit') { fresh[o.kind]++; fresh.hits++; fresh.points += POINTS[o.kind] || 0; h.hit++ }
     else if (o.state === 'missed') { fresh.missed++; h.miss++ }
   }
-  fresh.streak = oldScore.streak
-  fresh.longestStreak = oldScore.longestStreak
+  rebuildStreaks(fresh)
   fresh.wrong = oldScore.wrong || 0
   return fresh
+}
+
+// Changing hands or replaying a passage can remove hits and misses. Recount once after the
+// batch of edits, never once per note. The still-pending tail has no judgement yet.
+export function rebuildStreaks(score) {
+  let current = 0, longest = 0
+  for (const e of score.expected) {
+    if (e.state === 'pending') continue
+    current = e.state === 'hit' && e.kind !== 'hinted' ? current + 1 : 0
+    longest = Math.max(longest, current)
+  }
+  score.streak = current
+  score.longestStreak = longest
 }
 
 // Put a judged note back to pending (a loop or a backwards seek replays it),
@@ -253,6 +270,7 @@ export function resetExpected(score, e) {
   }
   e.state = 'pending'
   e.kind = null
+  delete e.ms
   e.wrong = 0
 }
 

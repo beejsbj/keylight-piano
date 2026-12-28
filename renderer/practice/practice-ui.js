@@ -1,15 +1,14 @@
-// The Practice hub: a card per activity, and the metronome panel. DOM is built with createElement and
+// The Practice hub: one suggestion, then a row per activity in two short lists; the metronome opens under its row. DOM is built with createElement and
 // textContent only. Everything that touches the app is injected through `deps`:
 //   deps.activities            the registry list (default: ACTIVITIES)
 //   deps.getStats() / deps.setStats(stats)   read and write the practice stats (lumi.practice)
-//   deps.launch(activity, level)             start an activity: an exercise at a level, or a screen (level is 0)
+//   deps.launch(activity, level)             start an activity: an exercise at a level, or a screen (level is 0); not the metronome
 //   deps.now()                               ms for stats timestamps (default Date.now)
 //   deps.audio: { init(), now(), click(accent, when), cancelClicks() }   the audio clock and the click sound
 //   deps.createClock, deps.setTimer, deps.clearTimer, deps.tapNow   (optional) for tests
-// mountPractice(root, deps) -> { refresh(), stopMetronome(), metronomeRunning(), metronome(), destroy() }
-import { ACTIVITIES, suggestLevel, bestAt, parseStats, recordUse, tempoFromTaps, isExercise, HARDER_AT } from './registry.js'
+// mountPractice(root, deps) -> { refresh(), openMetronome(), stopMetronome(), metronomeRunning(), metronome(), destroy() }
+import { ACTIVITIES, suggestLevel, bestAt, parseStats, recordUse, tempoFromTaps, isExercise } from './registry.js'
 import { createClock } from '../jam/clock.js'
-import { dot } from '../studio-copy.js'
 
 const BAR_SIZES = [2, 3, 4, 6]
 const pct = (x) => Math.round(x * 100) + '%'
@@ -46,18 +45,11 @@ function icon(id, cls = 'pr-ic') {
   for (const d of ICONS[id] || ICONS.games) { const path = document.createElementNS(SVGNS, 'path'); path.setAttribute('d', d); svg.append(path) }
   return svg
 }
-// Hub sections, in screen order. Cards stay in registry order in the page (the order screen readers and tests see);
-// the layout places them by `order` in the grid.
-const GROUPS = [
-  { name: 'Create', ids: ['jam', 'playground'], note: 'Make something, no score' },
-  { name: 'Ear', ids: ['ear', 'echo'], note: 'Listen, then answer or play it back' },
-  { name: 'Rhythm', ids: ['rhythm'] },
-  { name: 'Reading', ids: ['sight'] },
-  { name: 'Technique', ids: ['toolbox'] },
-  { name: 'Games', ids: ['games'] },
-  { name: 'Tools', ids: ['metronome'] }
+// The two lists, in the order they are read. An activity that is in neither goes at the end of the second.
+export const GROUPS = [
+  { name: 'Train', ids: ['ear', 'echo', 'rhythm', 'sight'] },
+  { name: 'Play and make', ids: ['playground', 'jam', 'toolbox', 'games', 'metronome'] }
 ]
-const FEATURED = ['jam', 'playground']
 
 export function mountPractice(root, deps) {
   const activities = deps.activities || ACTIVITIES
@@ -68,7 +60,7 @@ export function mountPractice(root, deps) {
   const clearTimer = deps.clearTimer || ((id) => clearTimeout(id))
   const tapNow = deps.tapNow || (() => performance.now())
   const stats = () => parseStats(deps.getStats())
-  const picks = new Map()                  // activity id -> its level picker, the best-result line and the Start button
+  const picks = new Map()                  // exercise id -> its level picker, Start button and line
 
   /* ----- the metronome ----- */
   const metro = { bpm: 80, bpb: 4, accent: true, running: false, beat: -1, clock: null, off: null, timers: new Set(), taps: [] }
@@ -94,6 +86,7 @@ export function mountPractice(root, deps) {
     ui.toggle.classList.toggle('primary', !metro.running)
     ui.toggle.classList.toggle('ghost', metro.running)
     ui.panel.classList.toggle('running', metro.running)
+    if (ui.line) ui.line.textContent = metro.running ? `Running at ${metro.bpm}` : ui.idle      // the row says so when the controls are closed
     paintBeat()
   }
   function buildDots() {
@@ -164,7 +157,7 @@ export function mountPractice(root, deps) {
     const dotRow = el('div', { class: 'pr-dots', 'aria-hidden': 'true' })
     const beatText = el('span', { class: 'pr-beattext', text: 'Stopped' })
     const step = (d, label, glyph) => el('button', { type: 'button', class: 'pr-step', 'aria-label': label, text: glyph, onclick: () => setTempo(metro.bpm + d) })
-    const panel = el('div', { class: 'pr-metro', role: 'group', 'aria-label': 'Metronome controls' },
+    const panel = el('div', { class: 'pr-metro', id: 'prMetro', role: 'group', 'aria-label': 'Metronome controls', hidden: true },
       el('div', { class: 'pr-tempo' },
         el('label', { for: 'prTempo', class: 'pr-lab', text: 'Tempo (beats per minute)' }),
         el('div', { class: 'pr-dial' }, step(-1, 'Slower by one beat per minute', '\u2212'), tempo, step(1, 'Faster by one beat per minute', '+')),
@@ -179,54 +172,45 @@ export function mountPractice(root, deps) {
     tempo.addEventListener('change', () => setTempo(tempo.value))
     slider.addEventListener('input', () => setTempo(slider.value))
     accent.addEventListener('change', () => { metro.accent = accent.checked })
-    ui = { panel, tempo, slider, bars, accent, toggle, dotRow, beatText, dots: [] }
+    ui = { panel, tempo, slider, bars, accent, toggle, dotRow, beatText, dots: [], line: null, idle: activity.line }
     buildDots()
     paintMetro()
     return panel
   }
 
   /* ----- the hub ----- */
-  const meters = new Map()                 // activity id -> the best-result bar
-  function bestLine(a, level) {
-    const best = bestAt(stats(), a.id, level)
-    return best === null ? 'Not played at this level yet' : `Best at this level: ${pct(best)}`
+  const chevron = () => { const svg = document.createElementNS(SVGNS, 'svg'), path = document.createElementNS(SVGNS, 'path'); svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('class', 'pr-chev'); svg.setAttribute('aria-hidden', 'true'); path.setAttribute('d', 'm9 5 7 7-7 7'); svg.append(path); return svg }
+  // The row says how you did at the level it will start, or what the exercise is.
+  function paintRow(a) {
+    const p = picks.get(a.id), level = Number(p.select.value), best = bestAt(stats(), a.id, level)
+    p.line.textContent = best === null ? a.line : `Best ${pct(best)}`          // at the level beside it
+    p.go.setAttribute('aria-label', `${a.title}. ${p.line.textContent}. Start level ${level}`)
   }
-  function paintBest(a, level) {
-    const p = picks.get(a.id)
-    if (!p) return
-    p.best.textContent = bestLine(a, level)
-    const best = bestAt(stats(), a.id, level)
-    const bar = meters.get(a.id)
-    if (bar) { bar.firstChild.style.width = best === null ? '0%' : pct(best); bar.classList.toggle('done', best !== null && best >= HARDER_AT) }
-  }
-  const head = (a) => el('div', { class: 'pr-head' },
-    el('span', { class: 'pr-tile', 'aria-hidden': 'true' }, icon(a.id)),
-    el('div', { class: 'pr-headtext' }, el('h3', { class: 'pr-title', text: a.title }), el('p', { class: 'pr-blurb', text: a.blurb })))
-  function card(a) {
-    const feature = FEATURED.includes(a.id)
-    const cls = `pr-card${feature ? ' pr-feature' : ''}`
-    if (a.panel === 'metronome') return el('article', { class: 'pr-card pr-wide', 'data-id': a.id }, head(a), buildMetronome(a))
-    if (!isExercise(a)) {
-      const go = el('button', { type: 'button', class: 'ghost pr-go', 'data-act': 'start', 'aria-label': `Open ${a.title}`, text: 'Open', onclick: (e) => { e.stopPropagation(); launch(a, 0) } })
-      const art = el('article', { class: cls, 'data-id': a.id, onclick: () => launch(a, 0) }, head(a), el('div', { class: 'pr-acts' }, go))
-      return art
+  const face = (a, line) => [el('span', { class: 'pr-tile', 'aria-hidden': 'true' }, icon(a.id)), el('span', { class: 'pr-text' }, el('span', { class: 'pr-title', text: a.title }), ' ', line)]
+  function item(a) {
+    const line = el('span', { class: 'pr-line', text: a.line })
+    if (a.panel === 'metronome') {
+      const panel = buildMetronome(a)
+      const go = el('button', { type: 'button', class: 'pr-go', 'data-act': 'open', 'aria-expanded': 'false', 'aria-controls': 'prMetro', onclick: () => showMetro(ui.panel.hidden) }, ...face(a, line), chevron())
+      ui.line = line; ui.row = go
+      return el('li', { class: 'pr-item pr-fold', 'data-id': a.id }, go, panel)
     }
-    const selId = `prLevel-${a.id}`
-    const select = el('select', { id: selId, class: 'pr-select', 'data-act': 'level' })
+    if (!isExercise(a)) return el('li', { class: 'pr-item', 'data-id': a.id }, el('button', { type: 'button', class: 'pr-go', 'data-act': 'start', onclick: () => launch(a, 0) }, ...face(a, line), chevron()))
+    const select = el('select', { class: 'pr-select', 'data-act': 'level', 'aria-label': `${a.title} level` })
     for (let l = 1; l <= a.levels; l++) select.append(el('option', { value: String(l), text: `Level ${l}` }))
-    const best = el('p', { class: 'pr-best' })
-    const meter = el('div', { class: 'pr-meter', 'aria-hidden': 'true' }, el('i'))
-    meters.set(a.id, meter)
-    const go = el('button', { type: 'button', class: 'ghost pr-go', 'data-act': 'start', 'aria-label': `Start ${a.title}`, text: 'Start', onclick: () => launch(a, Number(select.value)) })
-    select.addEventListener('change', () => { paintBest(a, Number(select.value)); paintReco() })
-    picks.set(a.id, { select, best, activity: a })
-    return el('article', { class: cls, 'data-id': a.id }, head(a),
-      el('div', { class: 'pr-pick' }, el('label', { for: selId, class: 'pr-lab', text: 'Level' }), select, go),
-      el('div', { class: 'pr-bestwrap' }, best, meter))
+    const go = el('button', { type: 'button', class: 'pr-go', 'data-act': 'start', onclick: () => launch(a, Number(select.value)) }, ...face(a, line))
+    select.addEventListener('change', () => paintRow(a))
+    picks.set(a.id, { select, go, line, activity: a })
+    return el('li', { class: 'pr-item', 'data-id': a.id }, go, select)
+  }
+  function showMetro(on) {
+    if (!ui) return
+    ui.panel.hidden = !on
+    ui.row.setAttribute('aria-expanded', String(on))
   }
   const launch = (a, level) => deps.launch(a, level)
 
-  /* the recommended card: the exercise played least (registry order breaks ties), else the one not played for longest */
+  /* the suggestion: the exercise played least (registry order breaks ties), else the one not played for longest */
   function recommend() {
     const s = stats()
     const list = activities.filter(isExercise)
@@ -235,58 +219,48 @@ export function mountPractice(root, deps) {
     const at = (a) => (s.items[a.id] ? s.items[a.id].lastAt : 0)
     return list.reduce((best, a) => (plays(a) < plays(best) || (plays(a) === plays(best) && plays(a) > 0 && at(a) < at(best)) ? a : best), list[0])
   }
-  const reco = { box: el('section', { class: 'pr-reco', 'aria-label': 'Recommended next' }), a: null }
+  const reco = el('section', { class: 'pr-reco', 'aria-labelledby': 'prRecoTitle' })
   function paintReco() {
     const a = recommend()
-    reco.box.hidden = !a
+    reco.hidden = !a
     if (!a) return
-    reco.a = a
     const level = suggestLevel(stats(), a.id)
-    const played = (stats().items[a.id] || {}).plays > 0
-    const go = el('button', { type: 'button', class: 'primary btn-l pr-reco-go', 'data-act': 'reco', 'aria-label': `Start ${a.title}, level ${level}`, text: 'Start', onclick: () => launch(a, suggestLevel(stats(), a.id)) })
-    reco.box.replaceChildren(
+    reco.replaceChildren(
       el('span', { class: 'pr-tile pr-tile-l', 'aria-hidden': 'true' }, icon(a.id)),
       el('div', { class: 'pr-reco-text' },
-        el('span', { class: 'kl-caption pr-reco-cap', text: played ? 'Up next' : 'Try this first' }),
-        el('h2', { class: 'pr-reco-title', text: a.title }),
-        el('p', { class: 'pr-reco-sub', text: `Level ${level}${dot()}about 5 minutes` })),
-      go)
+        el('p', { class: 'pr-reco-cap', text: 'Next for you, about 5 minutes' }),
+        el('h2', { class: 'pr-reco-title', id: 'prRecoTitle', text: `${a.title}, level ${level}` })),
+      el('button', { type: 'button', class: 'primary btn-l pr-reco-go', 'data-act': 'reco', 'aria-label': `Start ${a.title}, level ${level}`, text: 'Start', onclick: () => launch(a, suggestLevel(stats(), a.id)) }))
   }
 
-  /** Repaint the suggested levels and best results from the stored stats (the metronome keeps running and keeps its settings). */
+  /** Repaint the suggestion, the suggested levels and the best results from the stored stats (the metronome keeps running and keeps its settings). */
   function refresh() {
     const s = stats()
     for (const [id, p] of picks) {
       const suggested = suggestLevel(s, id)
       for (const o of p.select.options) { const is = Number(o.value) === suggested; o.textContent = is ? `Level ${o.value} ★` : `Level ${o.value}`; o.setAttribute('aria-label', is ? `Level ${o.value}, suggested` : `Level ${o.value}`) }   // short enough for a phone's select
-      p.select.value = String(suggested)
-      paintBest(p.activity, suggested)
+      // Leaving a round early doesn't change the learner's choice. Only
+      // adopt a new suggestion when a round was recorded or progress reset.
+      const plays = s.items[id]?.plays || 0
+      if (p.plays !== plays) p.select.value = String(suggested)
+      p.plays = plays
+      paintRow(p.activity)
     }
     paintReco()
   }
 
-  const cards = activities.map(card)
-  // place sections: each card and each section heading gets a grid `order`
-  const grid = el('div', { class: 'pr-grid' })
-  const placed = new Set()
-  GROUPS.forEach((g, gi) => {
-    const mine = cards.filter((c) => g.ids.includes(c.dataset.id))
-    if (!mine.length) return
-    const hd = el('h2', { class: 'pr-sec', text: g.name }, g.note ? el('span', { class: 'pr-sec-note', text: g.note }) : null)
-    hd.style.order = String(gi * 10)
-    grid.append(hd)
-    mine.forEach((c) => { c.style.order = String(gi * 10 + 1 + g.ids.indexOf(c.dataset.id)); placed.add(c) })
+  const placed = new Set(GROUPS.flatMap((g) => g.ids)), rest = activities.filter((a) => !placed.has(a.id))
+  const lists = GROUPS.map((g, i) => {
+    const mine = [...g.ids.map((id) => activities.find((a) => a.id === id)).filter(Boolean), ...(i === GROUPS.length - 1 ? rest : [])]
+    return mine.length ? el('section', { class: 'pr-group', 'aria-labelledby': 'prGroup' + i }, el('h2', { class: 'pr-sec', id: 'prGroup' + i, text: g.name }), el('ul', { class: 'pr-list' }, ...mine.map(item))) : null
   })
-  cards.forEach((c) => { if (!placed.has(c)) c.style.order = '900' })
-  // registry order in the DOM: cards first as built, headings are separate nodes
-  cards.forEach((c) => grid.append(c))
-  root.replaceChildren(el('div', { class: 'pr-page' },
-    el('p', { class: 'pr-lead', text: 'Practice never changes your course progress, and every minute counts toward today\u2019s goal.' }),
-    reco.box, grid))
+  root.replaceChildren(el('div', { class: 'pr-page' }, reco, el('div', { class: 'pr-groups' }, ...lists),
+    el('p', { class: 'pr-lead', text: 'Practice never changes your course progress, and every minute counts toward today\u2019s goal.' })))
   refresh()
 
   return {
     refresh,
+    openMetronome() { showMetro(true); return ui?.panel || null },
     stopMetronome: stopMetro,
     metronomeRunning: () => metro.running,
     metronome: () => ({ running: metro.running, bpm: metro.bpm, beatsPerBar: metro.bpb, accent: metro.accent, beat: metro.beat }),

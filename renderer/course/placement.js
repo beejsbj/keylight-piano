@@ -26,7 +26,7 @@ export function nextPlacementLevel(course, placement) {
 
 /** A new run, waiting on the first exam. */
 export const startPlacement = () => ({ state: 'running', lastPassed: 0 })
-/** The learner chose "Start from lesson 1": the card never shows again. */
+/** Dismiss the placement offer permanently without launching a lesson. */
 export const skipPlacement = () => ({ state: 'skipped', lastPassed: 0 })
 /** Ends a run where it is ("Stop here"): the learner starts above the last exam passed. */
 export const stopPlacement = (placement) => ({ state: 'done', lastPassed: placement?.lastPassed || 0 })

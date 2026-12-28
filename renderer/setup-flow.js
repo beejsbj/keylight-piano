@@ -92,7 +92,9 @@ export function connectCopy(choice, { ios = false } = {}) {
 
 // ---------- a row in the device list ----------
 
-export const CONNECT_TIMEOUT_MS = 8000
+// Keep the row busy until the native user-initiated connection deadline.
+// An OS pairing request may take longer than the initial Bluetooth scan.
+export const CONNECT_TIMEOUT_MS = 25000
 
 /**
  * What a device row shows. device: { id, name, state, known } from ios-ble.js (or a MIDI port turned into one);
@@ -103,9 +105,10 @@ export function rowView(device, { since = 0, now = 0, several = false } = {}) {
   const state = device && device.state
   if (state === 'connected') return { status: 'Connected', tone: 'ok', busy: false, action: several ? 'identify' : null, button: several ? 'Identify' : '' }
   if (state === 'reconnecting') return { status: 'Reconnecting…', tone: 'wait', busy: true, action: null, button: '' }
-  // Connect was tapped (or the device says it is connecting): a spinner for up to 8 s, then a way to try again
+  // Connect was tapped (or the device says it is connecting): a spinner until the host timeout, then a way to try again
   const waiting = state === 'connecting' || since > 0   // app.js clears `since` once the device reports connected or reconnecting
   if (since < 0 || (waiting && since > 0 && now - since >= CONNECT_TIMEOUT_MS)) return { status: 'Didn’t connect. Is it switched on and close by?', tone: 'warn', busy: false, action: 'connect', button: 'Try again' }
+  if (waiting && since > 0 && now - since >= 8000) return { status: 'Still connecting. If asked, tap Pair.', tone: 'wait', busy: true, action: null, button: '' }
   if (waiting) return { status: 'Connecting…', tone: 'wait', busy: true, action: null, button: '' }
   if (state === 'lost') return { status: 'Turned off or out of range', tone: 'warn', busy: false, action: 'connect', button: 'Connect' }
   return { status: device && device.known ? 'Used before' : 'Ready to connect', tone: 'idle', busy: false, action: 'connect', button: 'Connect' }

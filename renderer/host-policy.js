@@ -1,6 +1,7 @@
 // Pure rules for what the page lets cross to the Android host (and take back). No imports, so the tests load it
 // as it is. Native hosts check the destinations again before opening them.
 const DESTINATIONS = new Set([
+  'https://keylightpiano.app/community', 'https://keylightpiano.app/report',
   'https://keylightpiano.app/terms', 'https://keylightpiano.app/privacy',
   'https://github.com/scizerss/keylight-piano', 'https://github.com/scizerss/keylight-piano/issues',
   'https://github.com/scizerss/keylight-piano/releases', 'https://github.com/scizerss/keylight-piano/releases/latest',
@@ -18,7 +19,7 @@ const BODY_CONTROL = /%(?:0[0-9B-F]|1[0-9A-F]|7F)/i
 const BREAK = /%C2%85|%E2%80%A8|%E2%80%A9/i
 const decodes = (v) => { try { decodeURIComponent(v); return true } catch (_e) { return false } }
 
-// The support email the iPhone/iPad wizard writes: the one address, then exactly the keys subject and body, each
+// The support email the report forms write: the one address, then exactly the keys subject and body, each
 // once and once-encoded. Both must percent-decode cleanly as UTF-8, and neither may carry an encoded control byte
 // (the body keeps %0A) or a Unicode line separator: from a mailto those only ever mean header injection.
 function isSupportMail(value) {

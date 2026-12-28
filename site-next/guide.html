@@ -58,6 +58,7 @@
         <li><a href="#backups">Backups</a></li>
         <li><a href="#supporting">Supporting the project</a></li>
         <li><a href="#related">Related projects</a></li>
+        <li><a href="#help">Help and community</a></li>
       </ul>
     </nav>
 
@@ -72,7 +73,7 @@
           <li>Mac: Apple silicon, macOS 13 or newer.</li>
           <li>Windows 10 or 11, 64-bit. <span class="badge badge-beta">Beta</span></li>
           <li>Android 8.0 or newer. Coming soon. No public APK is currently available.</li>
-          <li>iPhone and iPad: <a href="iphone.html">Keylight: Piano</a> is in TestFlight beta and coming to the App Store.</li>
+          <li>iPhone and iPad: <a href="iphone.html">Keylight: Piano</a> is coming to the App Store. <a href="iphone.html#moving-from-testflight">Moving from TestFlight</a>.</li>
         </ul>
 
         <h3>Which keyboards</h3>
@@ -88,6 +89,15 @@
           <a class="btn" href="https://www.partykeys.com/discount/MMDMAGDY?ref=m7md333magdy" rel="sponsored noopener" target="_blank" data-pk-offer><span data-pk-offer-text>See PartyKeys (10% off with code MMDMAGDY)</span><span class="sr-only"> (opens in a new tab)</span></a>
           <p class="affiliate-disclosure"><b>Affiliate link:</b> I earn a small commission if you buy, at no extra cost to you. PartyKeys sent me a keyboard so I could add support for it in Keylight.</p>
         </aside>
+
+        <h3 id="partykeys-bluetooth">PartyKeys over Bluetooth on Mac</h3>
+        <p>On an Apple silicon Mac with Keylight 1.4 or newer, try this if your keyboard is missing from the MIDI list.</p>
+        <ol>
+          <li>Turn on Bluetooth and keep one powered PartyKeys nearby. Disconnect its USB cable and close other apps using it.</li>
+          <li>In <b>Settings</b>, choose <b>Your keyboard</b>, then <b>PartyKeys</b>. Click <b>Connect over Bluetooth</b> and allow Keylight Link to use Bluetooth if asked. This experimental connection is built in.</li>
+          <li>Play a note. If nothing lights on screen, select the keyboard in the MIDI list. If the connection drops, choose <b>Try Bluetooth again</b> or reconnect by USB.</li>
+        </ol>
+        <p>A key may turn white while held. If that happens, check whether Keylight still registers the note and restores its guide light when you let go.</p>
 
         <h3>Lights and buttons</h3>
         <ul>
@@ -105,7 +115,7 @@
 
       <section id="playing-a-song">
         <h2>Playing a song</h2>
-        <p>Open <b>Songs</b> and pick a song. Keylight includes 154 songs: 19 easy arrangements and 135 pieces from the Mutopia Project.</p>
+        <p>Open <b>Songs</b> and pick a song. The library includes easy arrangements, classical pieces from the Mutopia Project and songs you import.</p>
 
         <h3>Speed</h3>
         <p>Use the speed track at the top of the player: Wait, 0.5x, 0.75x, Full speed. In Wait the song stops until you play the right note.</p>
@@ -218,20 +228,27 @@
       <section id="airwave">
         <h2>Airwave <span class="badge badge-exp">Experimental</span></h2>
         <p>Keylight can use the Airwave's hand-gesture MIDI (raise, tilt, grasp) to shape the sound: <b>Settings</b> &#8250; <b>External instruments &amp; gestures</b>.</p>
-        <p class="note">Finger tracking from the Airwave is being tested with volunteers and is not confirmed to work.</p>
+        <p>Keylight 1.4 for Apple silicon includes a helper for experimental fingertip tracking. The sensor has streamed both hands on a 49-key ROLI Piano. Accuracy varies across the keyboard.</p>
+        <ol>
+          <li>Check that ROLI Airwave Control can see your hands. Select your piano in Keylight, search Settings for <b>Airwave</b> and press <b>Connect</b>. Look for <b>Receiving fingertips</b>.</li>
+          <li>Use <b>Calibrate keys</b>. For a C3 to C7 piano, press C3 and C7 with the same right index finger. Lift it when prompted. Keep the piano and sensor still.</li>
+          <li>Test the five Cs. If C5 is off centre, choose <b>Add middle key</b> and follow both prompts. Only <b>Right index matched</b> means it lined up. The displayed note name comes from the piano even on a miss.</li>
+          <li>If some areas still drift, try <b>Walk the keys</b>. It takes at least 20 white keys and finishes with 12 fresh checks. Choose <b>Undo walk</b> if a section feels worse.</li>
+        </ol>
+        <p>After a restart, a second tracking service can claim the camera. Check the connection message before changing drivers. See the <a href="https://github.com/scizerss/keylight-piano/blob/main/docs/AIRWAVE-TESTER-STEPS.md" rel="noopener">Airwave setup and troubleshooting guide</a>.</p>
       </section>
 
       <section id="support-my-device">
         <h2>Support my device</h2>
         <p>Open <b>Settings</b> &#8250; <b>Support my device</b>. This is for keyboards that are missing, unlit or only half working.</p>
         <p>There are five steps: <b>Detect</b>, <b>Test</b>, <b>About you</b>, <b>Review</b>, <b>Send</b>. It builds a plain-text report: your MIDI ports, how the keyboard identifies itself, a 10-second key test (statistics only), and an optional lights check.</p>
-        <p>Nothing is sent automatically. You copy it, you save it, or you open a pre-filled GitHub issue.</p>
-        <p class="note">Never included: serial numbers, file paths, user names, song titles, recordings, progress, or the notes you played.</p>
+        <p>You can copy or save the report, email it to support, or prepare a public GitHub issue. Review the report before sharing. Nothing is sent automatically.</p>
+        <p class="note">Check any names you type or that appear in a device name. You can leave out personal details.</p>
       </section>
 
       <section id="backups">
         <h2>Backups</h2>
-        <p>Open <b>Settings</b> &#8250; <b>Progress</b> to save your library, your settings and your progress to one .keylightbackup file, and to restore it later or on another computer.</p>
+        <p>Open <b>Settings</b> &#8250; <b>Data and backup</b> to save your library, your settings and your progress to one .keylightbackup file, and to restore it later or on another computer.</p>
         <p>Keylight also keeps the last three daily automatic backups.</p>
       </section>
 
@@ -245,6 +262,11 @@
         <h2>Related projects</h2>
         <p><a href="https://www.demix.me/GRAB/" rel="noopener">GRAB</a>, by Sam Hocking, is an open configuration tool for ROLI devices that works without ROLI's own software. Its published research on the Airwave sensor helped Keylight. It is a separate project with its own downloads.</p>
       </section>
+      <section id="help">
+        <h2>Help and community</h2>
+        <p><a href="report.html">Report a bug</a> by email here or in <b>Settings</b> &gt; <b>Help</b>. If a keyboard won’t connect, you can also save a <b>Connection report</b>. Review its contents before sharing it with support.</p>
+        <p><a href="community.html">Join Keylight on Discord</a> to chat with players. Keep bug reports and personal details in email.</p>
+      </section>
 
     </div>
   </div>
@@ -254,7 +276,7 @@
   <div class="wrap">
     <p>Keylight is an unofficial community project. It is not affiliated with or endorsed by ROLI. LUMI and ROLI are trademarks of their owner.</p>
     <p>Desktop software under GPL 3.0 or later.</p>
-    <div class="foot-links"><a href="privacy.html">Privacy</a><a href="iphone.html">iPhone and iPad help</a><a href="https://discord.gg/YGzWkmdgQk" rel="noopener">Discord</a></div>
+    <div class="foot-links"><a href="privacy.html">Privacy</a><a href="iphone.html">iPhone and iPad help</a><a href="report.html">Report a bug</a> <a href="community.html">Discord</a></div>
   </div>
 </footer>
 

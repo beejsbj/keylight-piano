@@ -24,6 +24,8 @@
 <link rel="stylesheet" href="roll-editor.css">
 <link rel="stylesheet" href="lyrics-editor.css">
 <link rel="stylesheet" href="player.css">
+<link rel="stylesheet" href="result-bars.css">
+<link rel="stylesheet" href="loop-panel.css">
 <link rel="stylesheet" href="home.css">
 <link rel="stylesheet" href="settings.css">
 <link rel="stylesheet" href="onboarding.css">
@@ -54,6 +56,7 @@
     <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/></symbol>
     <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5h3v14H8zM13 5h3v14h-3z" fill="currentColor" stroke="none"/></symbol>
     <symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/></symbol>
+    <symbol id="i-steps" viewBox="0 0 24 24"><path d="M10 6h10M10 12h10M10 18h10"/><path d="m3.5 6 1.3 1.3L7 5M3.5 12l1.3 1.3L7 11"/><circle cx="5.2" cy="18" r="1.3"/></symbol>
     <symbol id="i-hands" viewBox="0 0 24 24"><path d="M7 20c-2 0-3-1.5-3-4V9.5a1.3 1.3 0 0 1 2.6 0V13M6.6 9V5.5a1.3 1.3 0 0 1 2.6 0V12M9.2 6.5a1.3 1.3 0 0 1 2.6 0v6.5M11.8 13l.4-3a1.3 1.3 0 0 1 2.5.4L13 17c-.6 2-2 3-4 3z" transform="translate(-1 0)"/><path d="M17 20c2 0 3-1.5 3-4V9.5a1.3 1.3 0 0 0-2.6 0V13M17.4 9V5.5a1.3 1.3 0 0 0-2.6 0V12" transform="translate(1 0)"/></symbol>
     <symbol id="i-metro" viewBox="0 0 24 24"><path d="M9 3h6l3.5 18h-13z"/><path d="m12 15 5-8"/><path d="M7.5 15h9"/></symbol>
     <symbol id="i-labels" viewBox="0 0 24 24"><rect x="3.5" y="4" width="17" height="16" rx="4"/><path d="m8.5 16 3.5-8 3.5 8M9.8 13.2h4.4"/></symbol>
@@ -99,7 +102,10 @@
 <div id="app">
   <header id="topbar">
     <div class="top-left">
-      <button id="back" class="iconbtn" title="Back" aria-label="Back"><svg><use href="#i-back"/></svg><span class="ios-course-back">Course</span><span class="ios-exercise-back" id="exerciseBackLabel">Course</span></button>
+      <button id="back" class="iconbtn" title="Back"><svg aria-hidden="true"><use href="#i-back"/></svg><span class="sr-only">Back</span>
+        <span class="ios-course-back"><span class="sr-only">to </span>Course</span>
+        <span class="ios-exercise-back"><span class="sr-only">to </span><span id="exerciseBackLabel">Course</span></span>
+      </button>
       <div class="titles"><div id="title">Home</div><div id="subtitle"></div></div>
       <div class="hand-legend is-off" id="handLegend" role="note" aria-label="Hand colours"><span class="hl hl-left" id="hlLeft"><i aria-hidden="true"></i><b><span class="hl-full">Left hand</span><span class="hl-short" aria-hidden="true">L</span></b></span><span class="hl hl-right" id="hlRight"><i aria-hidden="true"></i><b><span class="hl-full">Right hand</span><span class="hl-short" aria-hidden="true">R</span></b></span></div>
     </div>
@@ -112,18 +118,11 @@
       </label>
     </div>
 
-    <!-- player: speed track (native: Wait · 0.5x · 0.75x · Full speed) -->
+    <!-- Playground: key and scale (the speeds are under the keys, .player-bottom) -->
     <div class="top-center play-only">
-      <div class="speed-track" id="speedTrack">
-        <span class="speed-rail"><span class="speed-thumb" id="speedThumb"></span></span>
-        <button data-speed="wait">Wait</button>
-        <button data-speed="0.5">0.5x</button>
-        <button data-speed="0.75">0.75x</button>
-        <button data-speed="1">Full speed</button>
-      </div>
       <div class="fp-bar" id="freeplayBar">
-        <label>Key <select id="fpRoot"></select></label>
-        <label title="The arrow buttons on your keyboard step through the scales">Scale <select id="fpScale"></select></label>
+        <label><span>Key</span> <select id="fpRoot"></select></label>
+        <label title="The arrow buttons on your keyboard step through the scales"><span>Scale</span> <select id="fpScale"></select></label>
       </div>
     </div>
 
@@ -141,20 +140,20 @@
             <button id="btnOctDown" class="oct-btn" title="Octave down (Z)" aria-label="Octave down"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
             <button id="btnOctUp" class="oct-btn" title="Octave up (X)" aria-label="Octave up"><svg><use href="#i-plus"/></svg></button>
           </span>
-          <span class="lbl" id="lblOctave" title="Octave: the notes your keys play">C3–B4</span>
+          <span class="oct-range">Octave<span class="lbl" id="lblOctave" title="The notes your keys play">C3–B4</span></span>
         </div>
         <button id="btnWatch" class="hudbtn" title="Watch the demo (1)" aria-label="Watch" aria-pressed="false"><svg><use href="#i-eye"/></svg><span class="lbl">Watch</span></button>
-        <button id="btnHands" class="hudbtn" title="Hands" aria-label="Hands" aria-pressed="false"><svg><use href="#i-hands"/></svg><span class="lbl" id="lblHands">Both</span></button>
-        <button id="btnLabels" class="hudbtn" title="Note labels" aria-label="Note labels" aria-pressed="false"><svg><use href="#i-labels"/></svg><span class="lbl" id="lblLabels">Off</span></button>
-        <button id="btnView" class="hudbtn" title="Note view" aria-label="Note view" aria-haspopup="menu" aria-expanded="false" aria-controls="viewMenu"><svg><use href="#i-view"/><use class="ios-symbol" href="#i-view-ios"/></svg><span class="lbl" id="lblView">Cascade</span></button>
-        <button id="btnMetro" class="hudbtn" title="Metronome" aria-label="Metronome" aria-pressed="false"><svg><use href="#i-metro"/></svg><span class="lbl" id="lblMetro">Click</span></button>
-        <button id="btnLoop" class="hudbtn" title="Loop a section" aria-label="Loop" aria-pressed="false"><svg><use href="#i-loop"/></svg><span class="lbl" id="lblLoop">Loop</span></button>
-        <button id="btnRetryRecent" class="hudbtn" title="Repeat up to 8 seconds around this note (L). Choose Loop to stop." aria-label="Retry 8s, loop the phrase you just played" aria-keyshortcuts="L"><svg aria-hidden="true"><use href="#i-retry"/></svg><span class="lbl">Retry 8s</span></button>
-        <label class="hudbtn instrument-picker" title="Instrument"><svg aria-hidden="true"><use href="#i-inst"/></svg><select id="btnInst" aria-label="Instrument"></select></label>
+        <button id="btnLabels" class="hudbtn" title="Note labels" aria-label="Note labels" aria-pressed="false"><span class="hud-setting"><svg aria-hidden="true"><use href="#i-labels"/></svg>Note labels</span> <span class="lbl" id="lblLabels">Off</span></button>
+        <button id="btnView" class="hudbtn" title="Note view" aria-label="Note view" aria-haspopup="menu" aria-expanded="false" aria-controls="viewMenu"><span class="hud-setting"><svg aria-hidden="true"><use href="#i-view"/><use class="ios-symbol" href="#i-view-ios"/></svg><span>Note view</span></span> <span class="lbl" id="lblView">Cascade</span></button>
+        <button id="btnMetro" class="hudbtn" title="Metronome" aria-label="Metronome" aria-pressed="false"><span class="hud-setting"><svg aria-hidden="true"><use href="#i-metro"/></svg>Metronome</span> <span class="lbl" id="lblMetro">Off</span></button>
+        <button id="btnLoop" class="hudbtn" title="Loop 8 seconds from here. Press again to stop" aria-label="Loop from here" aria-pressed="false"><svg><use href="#i-loop"/></svg><span class="lbl" id="lblLoop">Loop from here</span></button>
+        <button id="btnRetryRecent" class="hudbtn" title="Repeat up to 8 seconds around this note (L). To stop, choose Loop off in Loop and speed." aria-label="Retry 8s, loop the phrase you just played" aria-keyshortcuts="L"><svg aria-hidden="true"><use href="#i-retry"/></svg><span class="lbl">Retry 8s</span></button>
+        <label class="hudbtn instrument-picker" title="Instrument"><span class="hud-setting"><svg aria-hidden="true"><use href="#i-inst"/></svg>Instrument</span><select id="btnInst" aria-label="Instrument"></select></label>
         <button id="btnCamera" class="hudbtn" title="Hand tracking camera" aria-label="Camera" aria-pressed="false"><svg><use href="#i-camera"/></svg><span class="lbl">Camera</span></button>
         <button id="btnSheet" class="hudbtn hidden" title="Sheet music" aria-label="Sheet music" aria-pressed="false"><svg><use href="#i-sheet"/></svg><span class="lbl">Sheet</span></button>
         <button id="btnLyrics" class="hudbtn hidden" title="Lyrics" aria-label="Lyrics" aria-pressed="false"><svg><use href="#i-lyrics"/></svg><span class="lbl">Lyrics</span></button>
-        <button id="btnEditNotes" class="hudbtn hud-edit-notes" title="Edit the notes of this song. Only for songs you added" aria-label="Edit notes" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/></svg><span class="lbl">Edit notes</span></button>
+        <button id="editSong" class="hudbtn" title="Edit the notes of this song. Only for songs you added" aria-label="Edit notes" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/></svg><span class="lbl">Edit notes</span></button>
+        <button id="btnParts" class="hudbtn hidden" title="Choose which part each hand plays" aria-label="Parts" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h7M4 12h7M4 17h7M15 5v11M19.5 8v11"/><circle cx="13.4" cy="16.6" r="1.8"/><circle cx="17.9" cy="19.2" r="1.6"/></svg><span class="lbl">Parts</span></button>
         <button id="btnEditLyrics" class="hudbtn hidden" aria-label="Add lyrics" aria-haspopup="dialog" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg><span class="lbl">Add lyrics</span></button>
         <button id="btnRestart" class="hudbtn" title="Restart" aria-label="Restart"><svg><use href="#i-restart"/></svg><span class="lbl" id="lblRestart">Restart</span></button>
       </div>
@@ -208,7 +207,7 @@
         <div class="home-stats">
           <button type="button" class="goal-ring today-tile" id="goalRing" aria-label="Daily goal">
             <svg viewBox="0 0 44 44" aria-hidden="true"><circle class="gr-track" cx="22" cy="22" r="18" pathLength="100"/><circle class="gr-fill" id="goalArc" cx="22" cy="22" r="18" pathLength="100" stroke-dasharray="0 100"/><path class="gr-check" d="m14 22.5 5.5 5.5L30 16.5"/></svg>
-            <span class="gr-text"><span class="gr-main"><b id="goalNow">0</b> of <span id="goalTotal">10</span> min</span><small id="goalNote">today's goal</small></span>
+            <span class="gr-text"><span class="gr-main"><b id="goalNow">0</b> of <span id="goalTotal">10</span> min </span><small id="goalNote">today's goal</small></span>
             <span class="today-line" id="todayLine" aria-hidden="true"></span>
           </button>
           <div class="today-tile tt-streak" id="streakTile"><svg aria-hidden="true"><use href="#i-flame"/></svg><span class="tt-val"><b id="streakChip">0</b></span><small id="streakLabel">day streak</small></div>
@@ -260,10 +259,6 @@
             <button data-chip="lessons">Lessons</button>
             <button data-chip="games">Games</button>
           </div>
-          <div class="song-shortcuts">
-            <button data-chip="fav" class="chip-icon" title="Favourites" aria-label="Favourites"><svg><use href="#i-heart"/></svg><span class="chip-word">Favourites</span></button>
-            <button data-chip="imported" title="Songs you added">Imported</button>
-          </div>
         </div>
         <button type="button" class="lib-filter-btn" id="openFilters" aria-haspopup="dialog" aria-expanded="false" aria-controls="filterBar" title="Filter songs">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>
@@ -271,16 +266,23 @@
         </button>
       </div>
       <button type="button" class="lib-add" id="openImport" title="Add a recording, video, MIDI or MusicXML file">
-        <span class="lib-add-ico" aria-hidden="true"><svg><use href="#i-plus"/></svg></span>
+        <span class="lib-add-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></span>
         <span class="lib-add-txt"><b>Add a song</b><small id="libAddSub">Turn a recording, video, MIDI or MusicXML file into notes you can play.</small></span>
         <svg class="lib-add-chev" aria-hidden="true"><use href="#i-chevron"/></svg>
       </button>
       <button type="button" class="hidden" id="openToolbox" title="Scales, chords and arpeggios" tabindex="-1" aria-hidden="true">Scales &amp; chords</button>
+      <div class="chips lib-toggles" id="songToggles" role="group" aria-label="Show only">
+        <button type="button" data-toggle="mine" aria-pressed="false"><svg class="lt-check" aria-hidden="true"><use href="#i-check"/></svg>My level</button>
+        <button type="button" data-toggle="fits" aria-pressed="false"><svg class="lt-check" aria-hidden="true"><use href="#i-check"/></svg><span id="fitsWord">Fits my keyboard</span></button>
+        <button type="button" data-toggle="originals" aria-pressed="false"><svg class="lt-check" aria-hidden="true"><use href="#i-check"/></svg>Keylight Originals</button>
+        <button type="button" data-toggle="fav" aria-pressed="false"><svg class="lt-check" aria-hidden="true"><use href="#i-check"/></svg>Favourites</button>
+        <button type="button" data-toggle="imported" class="hidden" aria-pressed="false"><svg class="lt-check" aria-hidden="true"><use href="#i-check"/></svg>Imported</button>
+      </div>
       <div class="lib-meta" id="libMeta">
         <span class="lib-count" id="libCount" role="status" aria-live="polite">76 songs</span>
         <button type="button" class="link hidden" id="clearFilters">Clear filters</button>
         <span class="lib-spacer"></span>
-        <button class="sort" id="sortBtn" title="Change the order"><svg><use href="#i-sort"/></svg><span class="sort-pre">Sort:</span> <b id="sortLabel">Title</b></button>
+        <button class="sort" id="sortBtn" title="Change the order"><svg><use href="#i-sort"/></svg><span class="sort-pre">Sort:</span> <b id="sortLabel">Easiest first</b></button>
         <div class="lib-view" role="group" aria-label="Layout">
           <button type="button" id="viewGrid" aria-pressed="true" title="Grid" aria-label="Grid view"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6.5" height="6.5" rx="1.6"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.6"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.6"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.6"/></svg></button>
           <button type="button" id="viewList" aria-pressed="false" title="List" aria-label="List view"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
@@ -321,20 +323,24 @@
         </div>
         <div class="fs-foot"><button type="button" class="ghost" id="filterClear">Clear all</button><button type="button" class="primary" id="filterDone">Show songs</button></div>
       </div>
-      <div class="lib-browse hidden" id="libBrowse">
-        <div class="lb-sect"><h4 class="kl-caption">Browse by mood</h4><div class="chips lb-row" id="browseMoods" role="group" aria-label="Browse by mood"></div></div>
-        <div class="lb-sect"><h4 class="kl-caption">Composers</h4><div class="chips lb-row" id="browseComposers" role="group" aria-label="Browse by composer"></div></div>
-      </div>
       <p id="libraryStorageNotice" class="cam-help hidden" role="status"></p>
+      <button id="retryLibrary" class="mini-btn" type="button">Reload saved songs</button>
       <div id="libraryGrid" class="cover-grid"></div>
       <div id="lessonList" class="lesson-grid hidden"></div>
       <div id="searchGames" class="games-grid hidden"></div>
       <div class="empty kl-empty hidden" id="searchEmpty">
         <svg id="searchEmptyIcon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-note"/></svg>
-        <h3 id="searchEmptyTitle">No songs here</h3>
+        <h3 id="searchEmptyTitle" aria-live="polite">No songs here</h3>
         <p id="searchEmptyText">Nothing here yet.</p>
         <div class="empty-actions" id="searchEmptyActions"><button class="mini-btn is-primary" data-empty="add">Add a song</button><button class="mini-btn" data-empty="lessons">Play a lesson</button><button class="mini-btn is-primary" data-empty="recent" hidden>Browse songs</button></div>
-        <div class="empty-actions hidden" id="searchEmptyClear"><button class="mini-btn is-primary" data-empty="clear">Clear filters</button><button class="mini-btn" data-empty="add">Import a file</button></div></div>
+        <div class="empty-actions hidden" id="searchEmptyClear">
+          <button class="mini-btn" data-empty="matches" data-match="songs" hidden></button>
+          <button class="mini-btn" data-empty="matches" data-match="lessons" hidden></button>
+          <button class="mini-btn" data-empty="matches" data-match="games" hidden></button>
+          <button class="mini-btn is-primary" data-empty="clear">Clear filters</button>
+          <button class="mini-btn" data-empty="add">Import a file</button>
+        </div>
+      </div>
     </section>
 
     <!-- ================= ACHIEVEMENTS ================= -->
@@ -356,7 +362,7 @@
     <!-- ================= EXERCISES (toolbox) ================= -->
     <section id="screen-toolbox" class="screen hidden">
       <div class="tb-hero">
-        <div class="seg" id="tbType">
+        <div class="seg" id="tbType" role="group" aria-label="Exercise type">
           <button data-t="scale" class="on">Major</button>
           <button data-t="minor">Minor</button>
           <button data-t="harmonic">Harmonic</button>
@@ -365,17 +371,17 @@
           <button data-t="minorarp">Minor arpeggio</button>
           <button data-t="cadence">Chords</button>
         </div>
-        <div class="seg" id="tbHand">
-          <button data-h="both" class="on">Both hands</button>
+        <div class="seg" id="tbHand" role="group" aria-label="Hand to practise">
+          <button data-h="both" class="on" aria-label="Both hands">Both<span> hands</span></button>
           <button data-h="left">Left</button>
           <button data-h="right">Right</button>
         </div>
       </div>
-      <div class="tonics" id="tbTonic"></div>
+      <div class="tonics" id="tbTonic" role="group" aria-label="Key"></div>
       <div class="tb-card">
         <div>
           <div class="kicker">Exercise</div>
-          <div class="tb-title" id="tbInfo">C major scale · both hands</div>
+          <div class="tb-title" id="tbInfo" aria-live="polite">C major scale · both hands</div>
           <div id="tbStars" class="tb-stars"></div>
         </div>
         <button id="tbStart" class="primary"><svg><use href="#i-play"/></svg>Practice</button>
@@ -392,9 +398,9 @@
     <!-- ================= NOTE GAMES ================= -->
     <section id="screen-quiz" class="screen hidden">
       <div class="quiz">
-        <div class="quiz-top"><span id="quizTime"></span><span id="quizScore"></span></div>
-        <div class="quiz-prompt" id="quizPrompt"></div>
-        <div class="quiz-help" id="quizHelp"></div>
+        <div class="quiz-top"><span id="quizTime" role="timer"></span><span id="quizScore"></span></div>
+        <div class="quiz-prompt" id="quizPrompt" aria-live="polite" aria-atomic="true"></div>
+        <div class="quiz-help" id="quizHelp" role="status"></div>
         <div class="quiz-pad hidden" id="quizPad"></div>
         <button id="quizAgain" class="primary hidden">Play again</button>
         <button id="quizBack" class="ghost hidden">Back to lesson</button>
@@ -416,7 +422,7 @@
       </nav>
       <div class="settings-search" role="search">
         <svg aria-hidden="true"><use href="#i-search"/></svg>
-        <input id="settingsSearch" type="search" placeholder="Search settings" aria-label="Search settings" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search">
+        <input id="settingsSearch" type="search" placeholder="Search" aria-label="Search settings" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search">
         <button class="settings-search-clear hidden" id="settingsSearchClear" type="button" aria-label="Clear search"><svg aria-hidden="true"><use href="#i-close"/></svg></button>
       </div>
       <div class="kl-empty hidden" id="settingsNoMatch" role="status"><h3>No setting called that</h3><p>Try another word, like sound, lights or goal.</p></div>
@@ -438,7 +444,7 @@
               <button class="oct-mini" id="setOctUp" title="Octave up" aria-label="Octave up"><svg><use href="#i-plus"/></svg></button>
             </span></div>
             <div class="setting-row" data-kw="setup check sound keys lights again"><span>Check sound, keys and lights</span><button class="mini-btn" id="runSetup">Run setup again</button></div>
-            <div class="kb-affiliate compact" id="setPartyKeys" data-partykeys data-kw="need keyboard buy partykeys discount affiliate"><b class="kb-aff-title">Need a keyboard?</b><p class="kb-aff-body">PartyKeys makes a 36-key keyboard with lights in every key. It works with Keylight over USB or Bluetooth, and light support is in the works.</p><p class="kb-aff-offer" data-partykeys-offer>Code MMDMAGDY takes 10% off at checkout.</p><div class="kb-aff-action"><button type="button" class="mini-btn" data-partykeys-open>See PartyKeys</button><p class="kb-aff-note">Affiliate link: Keylight's developer earns a small commission. PartyKeys sent a keyboard so Keylight can support it.</p></div></div>
+            <div class="kb-affiliate compact" id="setPartyKeys" data-partykeys data-kw="need keyboard buy partykeys discount affiliate"><b class="kb-aff-title">Need a keyboard?</b><p class="kb-aff-body">PartyKeys makes a 36-key keyboard with lights in every key. Connect by USB or Bluetooth. Try Test lights in Settings to check your setup.</p><p class="kb-aff-offer" data-partykeys-offer>Code MMDMAGDY takes 10% off at checkout.</p><div class="kb-aff-action"><button type="button" class="mini-btn" data-partykeys-open>See PartyKeys</button><p class="kb-aff-note">Affiliate link: Keylight's developer earns a small commission. PartyKeys sent a keyboard so Keylight can support it.</p></div></div>
           </div>
         </div>
         <div class="settings-card" id="setSound">
@@ -447,7 +453,8 @@
             <label class="setting">Instrument <select id="instrument"></select></label>
             <div class="setting-row"><span>Piano recordings</span><span id="sampleStatus" role="status">Bundled recordings, ready to load</span></div>
             <label class="setting">Master volume <span class="range-wrap"><input id="volume" type="range" min="0" max="100" value="80"><output class="range-out" for="volume" data-for="volume" data-unit="pct">80%</output></span></label>
-            <label class="setting">Audio output <select id="audioOutput"></select></label>
+            <label class="setting" id="outputPicker">Audio output <select id="audioOutput"></select></label>
+            <div class="setting-row hidden" id="iosSoundRoute" data-kw="audio output volume speaker headphones bluetooth"><span>Choose your speaker or headphones in Control Center.</span><button class="mini-btn" id="iosSoundTest" type="button">Play a note</button></div>
             <div class="setting-row"><span>Sound delay</span><span id="audioLatency">Not set</span></div>
           </div>
         </div>
@@ -594,14 +601,19 @@
           <button class="ghost" data-support>Donate</button>
         </div>
         <!-- desktop-support:settings:end -->
-        <div class="settings-card hidden" id="setHelp">
+        <div class="settings-card" id="setHelp">
           <h3 tabindex="-1">Help</h3>
           <div class="kl-group" id="setHelpRows">
-            <button class="kl-row" id="replayTour" type="button"><span>Quick tour</span></button>
+            <button class="kl-row hidden" id="replayTour" type="button"><span>Quick tour</span></button>
             <button class="kl-row hidden" id="openBetaNotice" type="button"><span>Keylight beta</span></button>
-            <a class="kl-row" id="openHelpPage" href="https://keylightpiano.app/iphone" target="_blank" rel="noopener"><span>Help for iPhone and iPad</span></a>
-            <a class="kl-row" id="contactSupport" href="mailto:support@keylightpiano.app"><span class="setting-text">Contact support<small>support@keylightpiano.app</small></span></a>
+            <a class="kl-row hidden" id="openHelpPage" href="https://keylightpiano.app/iphone" target="_blank" rel="noopener"><span>Help for iPhone and iPad</span></a>
+            <button class="kl-row" id="openBugReport" data-kw="feedback problem issue crash error" type="button" aria-haspopup="dialog"><span class="setting-text">Report a bug<small>Write a private email to support</small></span></button>
+            <button class="kl-row" id="openCommunity" data-kw="support invite chat" type="button"><span class="setting-text"><span id="communityLabel">Community</span><small>Open the public chat invite in your browser</small></span></button>
+            <button class="kl-row" id="contactSupport" type="button"><span class="setting-text">Contact support<small>support@keylightpiano.app</small></span></button>
+            <button class="kl-row" id="openDiagnostics" data-kw="problem diagnostics logs status" type="button" aria-haspopup="dialog"><span class="setting-text">Connection report<small>Review your keyboard and sound settings</small></span></button>
           </div>
+          <p class="cam-help hidden" id="betaReportHint">Review the connection report before sharing it with support.</p>
+          <p class="cam-help" id="helpStatus" role="status"></p>
         </div>
         <div class="settings-card hidden" id="setPremium">
           <h3 tabindex="-1">Keylight Premium</h3>
@@ -625,7 +637,7 @@
           </div>
         </div>
         <details class="settings-card kl-adv" id="setAdvanced">
-          <summary><span>Advanced</span><small id="advancedSummary">Pitch bend, MIDI output, problem reports</small></summary>
+          <summary><span>Advanced</span><small id="advancedSummary">Pitch bend and MIDI output</small></summary>
           <div class="kl-group" id="setExternal">
             <label class="setting">Wait mode
               <select id="waitMode">
@@ -651,8 +663,6 @@
             <label class="setting" id="gestureRow">Gesture MIDI input <select id="gestureInput"><option value="">Off</option></select></label>
             <p id="gestureStatus" class="cam-help" role="status">Off or disconnected</p>
             <p class="cam-help" id="airwaveNote">Airwave expression MIDI needs host software that generates its gestures. It carries hand-level expression only; finger tracking is the separate experimental Airwave card below.</p>
-            <button class="kl-row" id="openDiagnostics" type="button"><span>Report a problem</span></button>
-            <p class="cam-help hidden" id="betaReportHint">Send it to support@keylightpiano.app.</p>
           </div>
         </details>
         <div class="settings-card device-card" id="setDevice">
@@ -664,19 +674,59 @@
           <h3 tabindex="-1">Experimental</h3>
           <p class="cam-help">Early features that may not work with your setup yet. Nothing here changes your scores.</p>
         </div>
-        <div class="settings-card cam-card" id="airCard">
-          <h3 tabindex="-1">Airwave finger tracking <span class="beta">experimental</span></h3>
-          <p class="cam-help">Reads fingertip positions from an Ultraleap-compatible tracking service running on this computer. Whether an Airwave works with it is <b>unverified</b>; this is for testing. It is advisory only and never changes your score. See docs/AIRWAVE-TESTING.md.</p>
+        <div class="settings-card cam-card" id="airCard" data-kw="ROLI Airwave Control LeapC Leap Motion Ultraleap libtrack_server com.roli.airwave.service">
+          <h3 id="airHeading" tabindex="-1">Airwave finger tracking <span class="beta">experimental</span></h3>
+          <p class="cam-help">Connect to see finger positions above the keys. On Mac, use ROLI Airwave Control. Keylight checks for the two tracking services locally. No camera images are read. Finger advice never changes your score.</p>
           <label class="setting">Finger source <select id="fingerSource"><option value="camera">Camera</option><option value="airwave">Airwave sensor (experimental)</option></select></label>
+          <label class="setting" id="airPedalRow" hidden>Use Airwave sustain pedal <input type="checkbox" id="airPedal"></label>
           <div class="cam-actions">
             <button class="primary" id="airToggle">Connect</button>
             <button class="ghost" id="airCalibrate" disabled>Calibrate keys</button>
             <button class="ghost" id="airReport">Export test report</button>
           </div>
           <p class="cam-help" id="airHelp" role="status"></p>
-          <div class="setting-row"><span>Status</span><span id="airStatus">Off</span></div>
-          <div class="setting-row"><span>Key calibration</span><span id="airCalState">Not set</span></div>
+          <div id="airRecovery" hidden>
+            <ol id="airMacSteps" hidden>
+              <li>If Ultraleap Hand Tracking is using the camera, stop it in its own controls. Leave the Airwave camera driver enabled.</li>
+              <li>In System Settings, open General, then Login Items &amp; Extensions. Check that the ROLI background item is allowed if listed. Then allow the camera driver. On macOS 26 it is under ROLI Airwave Control Extensions and on macOS 15 under Driver Extensions. On macOS 14 or earlier, look in Privacy &amp; Security.</li>
+              <li>Check for com.roli.airwave.service in Activity Monitor, especially after restarting the Mac. The Airwave Control window can be open while the service is stopped.</li>
+            </ol>
+            <div class="air-retry-actions">
+              <button type="button" class="mini-btn" id="airRetry" aria-describedby="airRetryNote">Check again</button>
+              <span id="airRetryNote">Restarts only Keylight’s tracking helper.</span>
+            </div>
+          </div>
+          <div class="setting-row"><span>Status</span><span id="airStatus" role="status">Off</span></div>
+          <div class="setting-row" hidden><span>Tracking software</span><span id="airRuntime"></span></div>
+          <div class="setting-row"><span>Key calibration</span>
+            <span class="air-cal-actions">
+              <span id="airCalState">Not set</span>
+              <button type="button" class="mini-btn" id="airWalk" aria-describedby="airWalkAbout" hidden>Walk the keys</button>
+              <button type="button" class="mini-btn" id="airWalkUndo" hidden>Undo walk</button>
+              <button type="button" class="mini-btn" id="airMiddle" hidden>Add middle key</button>
+              <button type="button" class="mini-btn" id="airTwoKeys" hidden>Use 2 keys</button>
+            </span>
+          </div>
+          <p class="cam-help" id="airWalkAbout" hidden></p>
+          <div id="airWalkPanel" role="group" aria-label="Walk the keys" hidden>
+            <div id="airWalkLive" hidden>
+              <div class="air-walk-head"><span id="airWalkCount"></span><button type="button" class="mini-btn" id="airWalkSkip">Skip key</button></div>
+              <div id="airWalkKeys" aria-hidden="true"></div>
+              <p id="airWalkLeft"></p>
+            </div>
+            <p id="airWalkNote" role="status"></p>
+          </div>
+          <div class="setting-row" id="airCheckRow" role="status" aria-atomic="true" hidden>
+            <span>Key check</span>
+            <span id="airWaiting">Waiting for a key</span>
+            <span id="airResult" hidden><span id="airKeyCheck"></span></span>
+          </div>
+          <div class="setting-row" id="airCountsRow" hidden>
+            <span id="airTotals"></span>
+            <span id="airCheckTotals" hidden><button class="mini-btn" type="button" id="airReset">Reset checks</button></span>
+          </div>
           <div class="setting-row"><span>Data received</span><span id="airFrames">None yet</span></div>
+          <div class="setting-row" hidden><span>Visible fingertips</span><span id="airHands"></span></div>
         </div>
         <details class="settings-card diag-fold" id="setDiagnostics">
           <summary><span>Diagnostics</span><small>For troubleshooting</small></summary>
@@ -693,7 +743,7 @@
     <!-- ================= PLAYER ================= -->
     <section id="screen-play" class="screen hidden">
       <div class="play-hint hidden" id="playHint" role="status"><span id="playHintText"></span><button type="button" class="play-hint-reset" id="playHintReset">Reset</button><button type="button" class="play-hint-x" id="playHintDismiss" aria-label="Dismiss"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-close"/></svg></button></div>
-      <div class="sheet-strip hidden" id="sheetStrip" aria-label="Sheet music"><div class="sheet-music" id="sheetMusic"></div><i class="sheet-head" aria-hidden="true"></i></div>
+      <div class="sheet-strip hidden" id="sheetStrip" role="region" aria-label="Sheet music"><div class="sheet-music" id="sheetMusic"></div><i class="sheet-head" aria-hidden="true"></i><p class="sheet-note" id="sheetNote" hidden></p><span class="sr-only" id="sheetLive" role="status"></span></div>
       <div class="canvas-wrap">
         <canvas id="stage"></canvas>
         <div class="sheet-missing hidden" id="sheetMissing" role="status"><p>This song has no sheet music, so Sheet only has nothing to show.</p><button class="ghost" id="sheetMissingBack" type="button">Switch back to Cascade</button></div>
@@ -709,23 +759,71 @@
         <div class="lyrics hidden" id="lyrics"><div class="ly-now" id="lyNow"></div><div class="ly-next" id="lyNext"></div></div>
         <button class="rec-pill hidden" id="recPill" title="Recording this take. Click to stop and save it" aria-label="Recording. Stop and save the take"><i aria-hidden="true"></i>REC <span id="recTime">0:00</span></button>
       </div>
+      <div class="loop-panel" id="loopPanel" role="group" aria-labelledby="loopPanelTitle" hidden>
+        <div class="lp-head"><h2 id="loopPanelTitle">Loop and speed</h2><button type="button" class="lp-off" id="loopClear" title="Play on without repeating">Loop off</button><button type="button" class="link lp-close" id="loopPanelClose" aria-label="Done, close loop and speed">Done</button></div>
+        <div class="lp-pick" id="loopPick">
+          <p class="lp-how" id="loopHow"></p>
+          <div class="lp-find" id="loopFind" hidden>
+            <label for="loopFindNumber">Find bar</label>
+            <input id="loopFindNumber" type="text" inputmode="numeric" enterkeyhint="go" autocomplete="off" maxlength="6" aria-describedby="loopFindError">
+            <button type="button" id="loopFindGo" aria-label="Go to bar in list">Go</button>
+            <span id="loopFindError" role="status"></span>
+          </div>
+          <div class="lp-bars" id="loopBars" role="group" aria-label="Bars"></div>
+        </div>
+        <div class="lp-set">
+          <div class="lp-row" role="group" aria-label="Loop start">
+            <b class="lp-name">Start</b>
+            <button type="button" class="lp-step" id="loopLessA" aria-label="Loop start one beat earlier" title="One beat earlier"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+            <span class="lp-val"><output id="loopTimeA">Song start</output><small id="loopBarA"></small></span>
+            <button type="button" class="lp-step" id="loopMoreA" aria-label="Loop start one beat later" title="One beat later"><svg aria-hidden="true"><use href="#i-plus"/></svg></button>
+            <button type="button" class="lp-here" id="loopHereA" title="Start the loop where the song is now">Start here</button>
+          </div>
+          <div class="lp-row" role="group" aria-label="Loop end">
+            <b class="lp-name">End</b>
+            <button type="button" class="lp-step" id="loopLessB" aria-label="Loop end one beat earlier" title="One beat earlier"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+            <span class="lp-val"><output id="loopTimeB">Song end</output><small id="loopBarB"></small></span>
+            <button type="button" class="lp-step" id="loopMoreB" aria-label="Loop end one beat later" title="One beat later"><svg aria-hidden="true"><use href="#i-plus"/></svg></button>
+            <button type="button" class="lp-here" id="loopHereB" title="End the loop where the song is now">End here</button>
+          </div>
+          <div class="lp-row lp-more">
+            <span class="lp-unit" id="loopUnit" role="group" aria-label="Move the start and end by"><b class="lp-name">Move by</b><button type="button" data-unit="bar" aria-pressed="false">Bar</button><button type="button" data-unit="beat" aria-pressed="true">Beat</button></span>
+            <span class="lp-speed" role="group" aria-label="Speed"><b class="lp-name">Speed</b><button type="button" class="lp-step" id="loopSlower" aria-label="Slower, 5 percent" title="Slower (5%)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button><span class="lp-val"><output id="loopSpeedNow">100%</output></span><button type="button" class="lp-step" id="loopFaster" aria-label="Faster, 5 percent" title="Faster (5%)"><svg aria-hidden="true"><use href="#i-plus"/></svg></button></span>
+          </div>
+        </div>
+        <button type="button" class="primary lp-go" id="loopGo">Loop</button>
+      </div>
       <div class="player-bottom">
         <i class="hud-line" id="hudLine" aria-hidden="true"><b id="hudLineFill"></b></i>
-        <button id="tvRestart" class="tv-extra" type="button" aria-label="Restart the song"><svg><use href="#i-restart"/></svg><span>Restart</span></button>
-        <button id="btnPlay" class="play-btn" title="Play / pause (space)" aria-label="Play or pause"><svg><use href="#i-play"/></svg></button>
-        <button id="tvBack5" class="tv-extra" type="button" aria-label="Back 5 seconds"><svg><use href="#i-back"/></svg><span>Back 5 s</span></button>
-        <span id="timeLabel" class="time">0:00 / 0:00</span>
-        <output id="customSpeed" class="time" hidden></output>
-        <div class="progress" id="progress" role="slider" tabindex="0" aria-label="Song position" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" title="Click to seek">
-          <div class="progress-fill" id="progressFill"></div>
-          <div class="loop-region" id="loopRegion"></div>
-          <div class="loop-marker start" id="loopMarkerA"></div>
-          <div class="loop-marker end" id="loopMarkerB"></div>
-          <div class="hud-ticks" id="hudTicks" aria-hidden="true"></div>
-          <div class="playhead" id="playhead"></div>
+        <!-- where you are: play, the song bar by bar, the bar and the time. On the TV remote the two rows have no box of their own (tv-remote.css). -->
+        <div class="pb-row pb-song">
+          <button id="tvRestart" class="tv-extra" type="button" aria-label="Restart the song"><svg><use href="#i-restart"/></svg><span>Restart</span></button>
+          <button id="btnPlay" class="play-btn" title="Play / pause (space)" aria-label="Play or pause"><svg><use href="#i-play"/></svg></button>
+          <button id="tvBack5" class="tv-extra" type="button" aria-label="Back 5 seconds"><svg><use href="#i-back"/></svg><span>Back 5 s</span></button>
+          <div class="progress" id="progress" role="slider" tabindex="0" aria-label="Song position" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" title="Click to seek">
+            <div class="progress-fill" id="progressFill"></div>
+            <div class="hud-ticks" id="hudTicks" aria-hidden="true"></div>
+            <div class="loop-region" id="loopRegion"></div>
+            <div class="loop-marker start" id="loopMarkerA" role="slider" tabindex="-1" aria-label="Loop start"></div>
+            <div class="loop-marker end" id="loopMarkerB" role="slider" tabindex="-1" aria-label="Loop end"></div>
+            <div class="playhead" id="playhead"></div>
+          </div>
+          <span class="pb-where"><span id="barLabel" class="time"></span><span id="timeLabel" class="time">0:00 / 0:00</span></span>
+          <output id="customSpeed" class="time" hidden></output>
         </div>
-        <button class="ghost" id="editSong" disabled title="Edit the notes of this song. Only for songs you added" aria-describedby="editSongHint">Edit notes</button>
-        <span class="sr-only" id="editSongHint">Only for songs you added</span>
+        <!-- how you play it: speed, hands, loop -->
+        <div class="pb-row pb-tools" id="playTools">
+          <div class="speed-slot">
+            <div class="speed-track" id="speedTrack">
+              <button data-speed="wait">Wait<span class="pb-long"> for me</span></button>
+              <button data-speed="0.5">50%</button>
+              <button data-speed="0.75">75%</button>
+              <button data-speed="1">100%</button>
+            </div>
+          </div>
+          <button id="btnHands" class="pb-btn" type="button" title="Which hand you play" aria-label="Hands, both"><svg aria-hidden="true"><use href="#i-hands"/></svg><span class="pb-text"><span id="lblHands">Both</span><span class="pb-long" id="lblHandsWord"> hands</span></span></button>
+          <button id="btnLoopPanel" class="pb-btn loop-open" type="button" title="Loop any part, change the speed" aria-label="Loop and speed" aria-haspopup="dialog" aria-expanded="false" aria-controls="loopPanel" hidden><svg aria-hidden="true"><use href="#i-loop"/></svg><span class="pb-text"><span class="pb-long" id="btnLoopPanelText">Loop and speed</span><span class="pb-short" id="btnLoopPanelShort">Loop</span></span></button>
+        </div>
         <p class="coach-feedback" id="coachFeedback" role="status" hidden></p>
         <div class="tv-tools" id="tvTools">
           <button id="tvHands" class="tv-extra" type="button" aria-pressed="false">Hands: Both</button>
@@ -742,6 +840,7 @@
         </div>
       </div>
       <div class="hud-scrim" id="hudScrim" hidden></div>
+      <div class="hud-scrim" id="loopScrim" hidden></div>
     </section>
   </main>
 
@@ -758,13 +857,14 @@
 </div>
 
 <!-- ================= RESULTS ================= -->
-<div id="results" class="hidden" role="dialog" aria-modal="true" aria-labelledby="resKicker resHead" aria-describedby="resAcc">
+<div id="results" class="hidden" role="dialog" aria-modal="true" aria-labelledby="resKicker resHead" aria-describedby="resAcc resTiming">
   <div class="results-inner">
+    <div class="rb-top"><h1 id="rbTitle" tabindex="-1"></h1><button type="button" class="iconbtn" id="rbClose" aria-label="Close" title="Close"><svg aria-hidden="true"><use href="#i-close"/></svg></button></div>
     <div class="results-kicker" id="resKicker">SONG COMPLETE</div>
-    <h1 class="results-head" id="resHead">Great job!</h1>
+    <h1 class="results-head" id="resHead" tabindex="-1">Great job!</h1>
     <div class="results-stars" id="resStars"></div>
     <p class="results-skip" id="resSkip" aria-hidden="true">Tap to skip</p>
-    <button class="sr-only results-skip-btn" id="resSkipBtn" type="button">Skip animation</button>
+    <button class="sr-only results-skip-btn" id="resSkipBtn" type="button" tabindex="-1">Skip animation</button>
     <span class="sr-only" id="resLive" role="status" aria-live="polite"></span>
     <div class="results-ring">
       <svg viewBox="0 0 120 120"><defs><linearGradient id="ringGrad" gradientUnits="userSpaceOnUse" x1="120" y1="0" x2="0" y2="120"><stop offset="0" class="ring-stop-a"/><stop offset="1" class="ring-stop-b"/></linearGradient></defs><circle class="ring-bg" cx="60" cy="60" r="52"/><circle class="ring-fg" id="resRing" cx="60" cy="60" r="52"/></svg>
@@ -772,6 +872,18 @@
     </div>
     <p class="results-lead" id="resLead"></p>
     <div class="results-best hidden" id="resBest" role="status"></div>
+    <div class="rb-panels" id="rbPanels">
+      <section class="rb-panel" id="resBars" aria-labelledby="rbHead">
+        <h2 class="rb-head" id="rbHead"></h2>
+        <p class="rb-text"></p>
+        <div class="rb-chart" role="img"></div>
+        <p class="rb-note"></p>
+      </section>
+      <section class="rb-panel" id="rbTiming" aria-label="Your timing">
+        <p class="results-timing hidden" id="resTiming"></p>
+        <div class="rb-scale" id="rbScale"></div>
+      </section>
+    </div>
     <div class="results-acc" id="resAcc"></div>
     <div class="results-cards">
       <div class="rcard k-perfect"><b id="resPerfect">0</b><span>Perfect</span></div>
@@ -785,6 +897,7 @@
     <button class="link results-details" id="resDetails" type="button" aria-expanded="false">Details</button>
     <div class="celebrate" id="celebrate"></div>
     <div class="results-actions">
+      <button id="resTimingGo" class="primary hidden" type="button"></button>
       <button id="resAgain" class="primary">Try again</button>
       <button id="resWatch" class="ghost hidden">Watch again</button>
       <button id="resPractice" class="ghost">Practice</button>
@@ -844,7 +957,7 @@
       <h3 class="imp-option-title">Options</h3>
       <div class="sheet-opts">
         <label class="setting"><span id="impSimplifyLabel">Simplify to melody and bass</span> <input type="checkbox" id="impSimplify" checked></label>
-        <label class="setting">Find cover art and lyrics online <input type="checkbox" id="impLookup" checked></label>
+        <label class="setting">Find cover art and lyrics online <input type="checkbox" id="impLookup"></label>
       </div>
       <p class="sheet-sub" id="importPrivacy">Keylight works out the notes on this device. Keylight does not upload the file. MIDI and MusicXML play note for note.</p>
       <p class="sheet-sub" id="impRights">Only add music you have the right to use.</p>
@@ -895,6 +1008,7 @@
             <option value="full">Full</option>
           </select>
         </label>
+        <div class="imp-parts" id="impPartsRow" hidden><span id="impPartsNow"></span><button type="button" class="ghost" id="impParts" aria-haspopup="dialog" aria-describedby="impPartsNow">Choose parts</button></div>
         <p class="imp-notice hidden" id="impNotice" role="note"></p>
         <div class="imp-actions">
           <button class="primary" id="impPlay"><svg><use href="#i-play"/></svg>Play now</button>
@@ -935,7 +1049,7 @@
         </div>
         <div class="ob-panel" data-panel="pick">
           <div class="kb-pick" id="obPick" role="radiogroup" aria-label="How you will play"></div>
-          <div class="kb-affiliate" id="obPartyKeys" data-partykeys><b class="kb-aff-title">Need a keyboard?</b><p class="kb-aff-body">PartyKeys makes a 36-key keyboard with lights in every key. It works with Keylight over USB or Bluetooth, and light support is in the works.</p><p class="kb-aff-offer" data-partykeys-offer>Code MMDMAGDY takes 10% off at checkout.</p><div class="kb-aff-action"><button type="button" class="mini-btn" data-partykeys-open>See PartyKeys</button><p class="kb-aff-note">Affiliate link: Keylight's developer earns a small commission. PartyKeys sent a keyboard so Keylight can support it.</p></div></div>
+          <div class="kb-affiliate" id="obPartyKeys" data-partykeys><b class="kb-aff-title">Need a keyboard?</b><p class="kb-aff-body">PartyKeys makes a 36-key keyboard with lights in every key. Connect by USB or Bluetooth. Try Test lights in Settings to check your setup.</p><p class="kb-aff-offer" data-partykeys-offer>Code MMDMAGDY takes 10% off at checkout.</p><div class="kb-aff-action"><button type="button" class="mini-btn" data-partykeys-open>See PartyKeys</button><p class="kb-aff-note">Affiliate link: Keylight's developer earns a small commission. PartyKeys sent a keyboard so Keylight can support it.</p></div></div>
         </div>
         <div class="ob-panel" data-panel="connect">
           <div class="ob-search" id="obSearch" role="status"><span class="ob-pulse" aria-hidden="true"><i></i></span><span><b>Looking for keyboards…</b><small>Keep it close and switched on.</small></span></div>
@@ -955,12 +1069,15 @@
             <summary>Having trouble?</summary>
             <ul class="ob-tips">
               <li id="obTipBt">Check that Bluetooth is on in Settings.</li>
+              <li class="hidden" id="obTipAudio">Connect your keyboard here to send notes. Choose where you hear them in Control Center.</li>
               <li>Turn the keyboard off and on again, then wait a few seconds.</li>
               <li id="obTipTwo">Two keyboards? Snap them together and switch both on.</li>
             </ul>
             <div class="ob-trouble-actions">
-              <button class="mini-btn" id="obApplePair" type="button">Use Apple's Bluetooth list</button>
-              <a class="mini-btn" id="obNotListed" href="mailto:support@keylightpiano.app">Keyboard not listed?</a>
+              <button class="mini-btn hidden" id="obScanAgain" type="button">Scan again</button>
+              <button class="mini-btn hidden" id="obBluetoothSettings" type="button">Open Settings</button>
+              <button class="mini-btn hidden" id="obTrySound" type="button">Play a note</button>
+              <a class="mini-btn" id="obNotListed" href="mailto:support@keylightpiano.app?subject=Keyboard%20support&amp;body=Hello%20Keylight%2C%0A%0A">Keyboard not listed?</a>
             </div>
             <div class="ob-install hidden" id="obInstall">
               <p id="obInstallIntro">Your keys can light up and follow the music. Optional. Takes about 2 minutes.</p>
@@ -1011,12 +1128,38 @@
     <a id="premiumPrivacy" href="https://keylightpiano.app/privacy">Privacy Policy</a>
   </footer>
 </dialog>
+<dialog id="bugDialog" class="support-dialog bug-dialog" aria-labelledby="bugTitle">
+  <div class="diagnostics-heading">
+    <h2 id="bugTitle" tabindex="-1" autofocus>Report a bug</h2>
+    <form method="dialog"><button class="iconbtn" aria-label="Close bug report" title="Close"><svg><use href="#i-close"/></svg></button></form>
+  </div>
+  <div class="bug-fields">
+    <div>
+      <label for="bugMessage">What happened?</label>
+      <p class="support-secondary" id="bugHint">Include the steps and what you expected. Leave out personal details.</p>
+      <textarea id="bugMessage" rows="4" dir="auto" required aria-describedby="bugHint bugStatus" autocomplete="off"></textarea>
+    </div>
+    <div>
+      <label class="bug-opt"><input type="checkbox" id="bugInclude">Include MIDI and audio details</label>
+      <div id="bugDetails" hidden></div>
+      <p class="bug-note">Review and send to <strong>support@keylightpiano.app</strong>. Support will see your email address.</p>
+    </div>
+  </div>
+  <p id="bugPaste" hidden>Copy the full text first, then paste it into your email. This message can’t be filled in automatically.</p>
+  <div id="bugManual" hidden><label for="bugFull">Full report</label><textarea id="bugFull" rows="3" readonly dir="auto"></textarea></div>
+  <div class="support-actions">
+    <button class="primary" type="button" id="bugEmail">Open email</button>
+    <button class="ghost" type="button" id="bugCopy">Copy report</button>
+    <button class="ghost" type="button" id="bugSave">Save report</button>
+  </div>
+  <p id="bugStatus" role="status" aria-atomic="true"></p>
+</dialog>
 <dialog id="diagnosticsDialog" class="support-dialog diagnostics-dialog" aria-labelledby="diagnosticsTitle">
   <div class="diagnostics-heading">
     <h2 id="diagnosticsTitle" tabindex="-1" autofocus>Connection report</h2>
     <form method="dialog"><button class="iconbtn" aria-label="Close connection report" title="Close"><svg><use href="#i-close"/></svg></button></form>
   </div>
-  <p>Review what Keylight can see. No music, recordings or personal file paths are included, and nothing is sent automatically.</p>
+  <p>Review what Keylight can see. Check port names and log messages for personal details. Nothing is sent automatically.</p>
   <pre id="diagnosticsReport" tabindex="0"></pre>
   <p id="diagnosticsStatus" role="status"></p>
   <div class="support-actions">
@@ -1108,15 +1251,15 @@
       <p class="ds-muted" id="dsUsbReviewNote">Unticking a USB device removes its USB line only. The names of your MIDI ports are part of this report, and this is where you check them before anything is shared.</p>
     </section>
     <section data-ds-panel="send" hidden>
-      <p>Pick one. Keylight sends nothing itself: only what you paste or attach leaves your computer.</p>
+      <p>Review the report first. Email opens a short summary. You choose whether to attach the full report.</p>
       <div class="ds-send">
         <button class="primary" type="button" id="dsEmail" hidden>Email to support</button>
         <button class="ghost" type="button" id="dsShare" hidden>Share report</button>
         <button class="primary" type="button" id="dsCopy">Copy report</button>
         <button class="ghost" type="button" id="dsSave">Save as file</button>
-        <button class="ghost" type="button" id="dsIssue">Open a GitHub issue</button>
+        <button class="ghost" type="button" id="dsIssue">Open a public issue</button>
       </div>
-      <p class="ds-muted" id="dsIssueNote">Open a GitHub issue opens your browser on a new issue with only the device name, system and a few summary lines filled in. Paste the copied report or attach the saved file there. You need a free GitHub account to post.</p>
+      <p class="ds-muted" id="dsIssueNote">A public issue opens on GitHub with your keyboard name, system and a short summary. Anyone can read what you post there. For private help, use Email to support.</p>
       <p class="ds-muted" id="dsSendNoteIos" hidden>Email to support opens your mail app with only the device name, system and a few summary lines filled in. Share report opens the share sheet so you can attach the full report to that mail, or save it where you like.</p>
       <p id="dsSendState" role="status"></p>
     </section>
@@ -1146,7 +1289,11 @@
 <dialog id="betaNotice" class="support-dialog" aria-labelledby="betaNoticeTitle" aria-describedby="betaNoticeText">
   <h2 id="betaNoticeTitle">Keylight beta</h2>
   <p id="betaNoticeText"></p>
-  <div class="support-actions"><form method="dialog"><button class="primary" autofocus>Got it</button></form></div>
+  <p id="betaRecovery" hidden></p>
+  <div class="support-actions">
+    <form method="dialog"><button class="primary" autofocus>Got it</button></form>
+    <button class="ghost" id="betaRestore" type="button" hidden>Restore a backup</button>
+  </div>
 </dialog>
 <dialog id="confirmDialog" class="support-dialog confirm-dialog" aria-labelledby="confirmTitle" aria-describedby="confirmText">
   <h2 id="confirmTitle" tabindex="-1"></h2>
@@ -1154,6 +1301,21 @@
   <div class="support-actions">
     <button class="primary" id="confirmCancel" autofocus>Cancel</button>
     <button class="ghost" id="confirmOk">OK</button>
+  </div>
+</dialog>
+<!-- who plays each part of an added song: parts-dialog.js -->
+<dialog id="partsDialog" class="support-dialog parts-dialog" aria-labelledby="partsTitle" aria-describedby="partsIntro">
+  <div class="kl-dlg-head">
+    <h2 id="partsTitle">Parts</h2>
+    <button type="button" class="iconbtn" id="partsClose" title="Close" aria-label="Close"><svg aria-hidden="true"><use href="#i-close"/></svg></button>
+  </div>
+  <p id="partsIntro">Choose which hand plays each part. The app can play the others for you.</p>
+  <ul class="parts-list" id="partsList"></ul>
+  <p class="parts-note" id="partsSilent" hidden>The app is not playing along now. Turn on "Play the other hand for me" in Settings to hear its parts.</p>
+  <p class="parts-error" id="partsError" role="alert"></p>
+  <div class="support-actions">
+    <button type="button" class="primary" id="partsSave">Use these parts</button>
+    <button type="button" class="ghost" id="partsReset">As in the file</button>
   </div>
 </dialog>
 <dialog id="shortcutsDialog" class="support-dialog info-dialog" aria-labelledby="shortcutsTitle">
@@ -1212,6 +1374,8 @@
     <div><dt>Third-party notices</dt><dd id="aboutNotices">Keylight includes open-source software and recordings: Basic Pitch and TensorFlow.js (Apache 2.0), MediaPipe (Apache 2.0), music-metadata (MIT), OpenSheetMusicDisplay (BSD 3-Clause), the Outfit and Source Serif 4 fonts (SIL OFL 1.1) and the Salamander Grand Piano recordings (CC BY 3.0). The full texts are in THIRD_PARTY_NOTICES.md and the LICENSES folder.</dd></div>
   </dl>
   <div class="kl-group about-actions-group">
+    <button class="kl-row about-row hidden" id="aboutPrivacy" type="button"><span>Privacy Policy</span><svg aria-hidden="true"><use href="#i-back"/></svg></button>
+    <p id="aboutPrivacyError" class="cam-help" role="status" hidden></p>
     <button class="kl-row about-row hidden" id="aboutLicences" type="button"><span>Licences and acknowledgements</span><svg aria-hidden="true"><use href="#i-back"/></svg></button>
     <!-- desktop-support:about:begin -->
     <button class="kl-row about-row" id="aboutSupport" type="button" data-support><span>Donate to Keylight</span><svg aria-hidden="true"><use href="#i-back"/></svg></button>

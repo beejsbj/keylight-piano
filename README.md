@@ -6,7 +6,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg" alt="Licence: GPL-3.0-or-later"></a>
   <a href="https://github.com/scizerss/keylight-piano/releases/latest"><img src="https://img.shields.io/github/v/release/scizerss/keylight-piano?label=release" alt="Latest release"></a>
   <img src="https://img.shields.io/badge/platforms-Mac%20%7C%20Windows-lightgrey.svg" alt="Platforms: Mac and Windows">
-  <a href="https://testflight.apple.com/join/5HSJkXWk"><img src="https://img.shields.io/badge/iPhone%20%26%20iPad-TestFlight%20beta-lightgrey.svg" alt="iPhone and iPad: TestFlight beta"></a>
+  <a href="https://keylightpiano.app/iphone"><img src="https://img.shields.io/badge/iPhone%20%26%20iPad-Guide-lightgrey.svg" alt="iPhone and iPad guide"></a>
   <a href="https://ko-fi.com/scizers"><img src="https://img.shields.io/badge/Support%20on%20Ko--fi-FF5E5B?logo=ko-fi&logoColor=white" alt="Support on Ko-fi"></a>
 </p>
 
@@ -26,7 +26,7 @@ Keylight shows falling notes over a keyboard that looks like yours, lights the n
 
 **Why Keylight exists:** Light-up keyboards like the ROLI LUMI Keys and Piano M often sit unused once owners step away from paid subscriptions or cloud-tethered apps. Keylight is a free, open-source (GPL-3.0), 100% offline alternative that revives ROLI, PartyKeys, and MIDI light-up keyboards (plus DIY Raspberry Pi LED strips) with real key lights, 94 lessons, sheet music, and local audio-to-notes import. Adopted by hundreds of learners from Reddit's piano and MIDI communities (450+ desktop downloads across 10 releases) and featured in PartyKeys' official Developer Community Project Library.
 
-Keylight 1.2 gives the Mac and Windows app the look of the iPhone and iPad app: a dark studio where the only light comes from the music, with the left hand in blue and the right hand in orange.
+Keylight 1.4 adds an experimental direct Bluetooth connection for PartyKeys on Apple silicon and better Airwave calibration. Try the [keyboard guide](https://keylightpiano.app/guide#partykeys-bluetooth), [join Discord](https://keylightpiano.app/community) or [report a bug privately](https://keylightpiano.app/report).
 
 ## Download
 
@@ -34,11 +34,11 @@ Keylight 1.2 gives the Mac and Windows app the look of the iPhone and iPad app: 
 |---|---|---|
 | Mac | Disk image (`.dmg`) | Apple silicon, macOS 13 or newer. Open the image and drag Keylight to Applications. Signed and notarized. |
 | Windows | Installer (`.exe`) | Windows 10 or 11, 64-bit. **Beta.** The wizard installs for the current user without administrator privileges. Keylight is not code-signed, so the first time Windows may say "Windows protected your PC": click **More info**, then **Run anyway**. |
-| iPhone and iPad | [TestFlight beta](https://testflight.apple.com/join/5HSJkXWk) | The public beta is open: install TestFlight, then open the link. Everything is unlocked during the beta. It will come to the App Store as a paid app, published by the maintainer; please do not publish a Keylight app there before it is out, see [BRANDING.md](BRANDING.md). |
+| iPhone and iPad | [Switching from TestFlight](https://keylightpiano.app/iphone#moving-from-testflight) | Back up before switching. The App Store version has optional paid Premium features. |
 
 Desktop downloads are on the [latest release page](https://github.com/scizerss/keylight-piano/releases/latest).
 
-Windows is in beta and has had limited hardware testing. If something is wrong, open an [issue](https://github.com/scizerss/keylight-piano/issues) and it gets fixed.
+Windows is in beta and has had limited hardware testing. Please include your Windows version and keyboard model if you [report a problem](https://keylightpiano.app/report).
 
 Keylight for Android is a separate paid app. Its project is not in this repository.
 
@@ -102,8 +102,9 @@ Two 24-key keyboards can be joined as one 48-key row, with two USB cables or sna
 ## Experimental
 
 - **Camera coach (experimental)** shows numbered finger badges over the keys and compares your fingering with the suggested one. It cannot tell hovering from pressing, and accuracy drops at steep angles.
-- **Airwave gestures (experimental)** use the Airwave's hand-gesture MIDI (raise, tilt, grasp) to shape the sound. Finger tracking from the Airwave is being tested with volunteers and is not confirmed to work.
-- **49-key ROLI Piano (beta)** shows all 49 keys and works with songs, lessons and the Playground. It was built from a tester's measurements; Mac and ROLI's own driver are still untried.
+- **Airwave tracking** on Apple silicon uses the helper bundled in Keylight. A tester streamed ten fingertips with ROLI Airwave Control. Key alignment is experimental. Use [the calibration guide](docs/AIRWAVE-TESTER-STEPS.md) to compare the two ends, add a middle key and try a measured walk across the keyboard. Gesture MIDI also works independently of fingertip tracking.
+- **49-key ROLI Piano (beta)** shows all 49 keys. Check the Cs across the whole instrument before using finger coaching.
+- **PartyKeys on Mac (experimental)** can use Keylight Link when macOS has no MIDI connection. Select PartyKeys, click **Connect over Bluetooth**, allow access and play a note. USB remains available. The keyboard may still show white while a key is held.
 - **Two keyboards as one (beta)** plays two keyboards as one row of 48 keys. A community tester confirmed the magnetically chained arrangement; the two-cable arrangement still needs hardware reports.
 
 ## Works with
@@ -137,7 +138,8 @@ The full text is in [docs/PRIVACY.md](docs/PRIVACY.md).
 
 ## Contributing
 
-- Bug reports, feature requests and device reports use the [issue forms](https://github.com/scizerss/keylight-piano/issues/new/choose).
+- Use **Settings > Help > Report a bug** for a private email draft. You decide what to send. On the [website](https://keylightpiano.app/report) you can also copy or save your report.
+- [Discord](https://keylightpiano.app/community) is for public discussion. Use the [GitHub issue forms](https://github.com/scizerss/keylight-piano/issues/new/choose) for public requests. Please keep private files and personal details out of both.
 - Pull requests are welcome. Small ones are easiest to review.
 - Read [CONTRIBUTING.md](CONTRIBUTING.md) before you start.
 - Good first changes: fix a typo in the guide, add a song arrangement under the licence rules in [docs/COURSE.md](docs/COURSE.md), or test on a device and report what happens.

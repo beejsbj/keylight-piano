@@ -29,6 +29,7 @@ export function checkNote(value) {
   if (value.vel != null && !(Number.isInteger(value.vel) && value.vel >= 0 && value.vel <= 127)) return { error: 'has a velocity other than 0 to 127' }
   const note = { pitch: value.pitch, start: value.start, dur: value.dur, vel: value.vel ?? 100, hand: value.hand }
   if (value.finger != null) note.finger = value.finger
+  if (value.fileHand === 'left' || value.fileHand === 'right') note.fileHand = value.fileHand      // song-parts.js forEditing; never stored
   for (const key of SOURCE_NUMBERS) if (isNum(value[key])) note[key] = value[key]
   if (typeof value.trackName === 'string' && value.trackName && value.trackName.length <= 200) note.trackName = value.trackName
   return { note }
@@ -54,6 +55,20 @@ const copyWords = (words) => (Array.isArray(words) ? words.map((w) => ({ ...w })
 const stateSignature = (st) => fullShape(st.notes) + '#' + st.tempo + '#' + JSON.stringify(st.bars) + '#' + st.gridOffset + '#' +
   (st.lyrics ? JSON.stringify(st.lyrics) : '') + '#' + (st.lyricWords ? JSON.stringify(st.lyricWords) : '') + '#' + (st.detachAudio ? 'x' : '')
 const validTempo = (tempo) => isNum(tempo) && tempo >= 20 && tempo <= 400
+
+// An edited song put back over the stored one. `opened` is the record the editor started from, `stored` what is saved now: a field
+// the editor did not touch keeps what is stored (lyrics may have arrived meanwhile), and a field changed on both sides is refused.
+const sameField = (a, b) => a === b || (a == null && b == null) ||
+  (typeof Blob !== 'undefined' && a instanceof Blob && b instanceof Blob ? a.size === b.size && a.type === b.type : JSON.stringify(a) === JSON.stringify(b))
+export function mergeEdited(edited, opened, stored) {
+  const out = { ...stored }
+  for (const key of new Set([...Object.keys(opened), ...Object.keys(edited)])) {
+    if (key === 'edited' || sameField(edited[key], opened[key])) continue
+    if (!sameField(stored[key], opened[key])) throw new Error('This song was changed somewhere else while you were editing, so nothing was saved over it. Close the editor and open it again.')
+    out[key] = edited[key]
+  }
+  return out
+}
 
 export class NoteDraft {
   constructor(song) {

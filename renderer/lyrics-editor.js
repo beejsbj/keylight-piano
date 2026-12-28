@@ -1,10 +1,53 @@
-import { LyricsTapper, groupLyricLines, lyricFields, lyricsOfSong } from './lyrics-model.js'
+import { LyricsTapper, groupLyricLines, lyricFields, lyricsOfSong, MAX_LYRIC_ITEMS, MAX_LYRIC_SECONDS, validSyncedLine } from './lyrics-model.js'
 
 export function lyricsFingerprint(record) {
   return JSON.stringify([record?.lyricWords ?? null, record?.lyrics ?? null])
 }
 
+// Align exact lines in order, even after several insertions or deletions.
+// Prefer keeping one timed line to any number of untimed matches. Untimed
+// matches break ties when the same phrase appears more than once.
+function keepTimings(before, after) {
+  const width = after.length
+  const ids = new Map(after.map(({ text }, i) => [text, i]))
+  const keys = after.map(({ text }) => ids.get(text))
+  // Weighted longest common subsequence, with one row of scores. Store two
+  // bits per decision (at most 10 MB for 20,000 old and 2,000 pasted lines).
+  const scores = new Uint32Array(width + 1)
+  const steps = new Uint8Array(Math.ceil(before.length * width / 4))
+  const keep = 0, skipOld = 1, skipNew = 2
+  for (let i = before.length - 1; i >= 0; i--) {
+    const key = ids.get(before[i].text)
+    const weight = before[i].t == null ? 1 : width + 1
+    let diagonal = 0
+    for (let j = width - 1; j >= 0; j--) {
+      const down = scores[j], right = scores[j + 1]
+      const match = key === keys[j] ? diagonal + weight : -1
+      const best = Math.max(match, down, right)
+      const step = best === match ? keep : best === right ? skipNew : skipOld
+      const cell = i * width + j
+      steps[cell >> 2] |= step << ((cell & 3) * 2)
+      scores[j] = best
+      diagonal = down
+    }
+  }
+  for (let i = 0, j = 0; i < before.length && j < width;) {
+    const cell = i * width + j
+    const step = (steps[cell >> 2] >> ((cell & 3) * 2)) & 3
+    if (step === keep) after[j++].t = before[i++].t
+    else if (step === skipOld) i++
+    else j++
+  }
+}
+
 export function createLyricsSession({ transport, tapper, record, offset = 0.15, onReview = () => {} }) {
+  // Playback accepts longer timed files than this editor can save. Opening
+  // a truncated draft would delete unrelated lines on the next timing edit.
+  const synced = record?.lyrics?.synced
+  if (!record?.lyricWords?.length && Array.isArray(synced) &&
+      (synced.length > MAX_LYRIC_ITEMS || synced.some(l => !validSyncedLine(l) || l.t > MAX_LYRIC_SECONDS))) {
+    throw new Error('These lyrics exceed the editing limits of 20,000 lines and 4 hours. The original lyrics are unchanged.')
+  }
   const existing = lyricsOfSong(record)
   tapper ??= existing.length ? LyricsTapper.fromLyrics(existing) : null
   let step = tapper ? (tapper.timedCount ? 'review' : 'tap') : 'paste'
@@ -49,12 +92,9 @@ export function createLyricsSession({ transport, tapper, record, offset = 0.15, 
     start(text) {
       // Compare the displayed text first: an imported lyric can exceed the paste limits.
       if (!tapper || text !== session.text) {
-        const draft = LyricsTapper.fromText(text)
+        const draft = LyricsTapper.fromText(text, { keepSpacing: !!tapper })
         if (!tapper && text === plain) initialLines = JSON.stringify(draft.lines)
-        draft.lines.forEach((line, i) => {
-          const previous = tapper?.lines[i]
-          if (previous?.text === line.text) line.t = previous.t
-        })
+        if (tapper) keepTimings(tapper.lines, draft.lines)
         tapper = draft
       }
       if (tapper.complete) { review(); return }
@@ -263,7 +303,7 @@ export function mountLyricsEditor({ load, begin, save, notice }) {
     words.className = 'le-words'
     words.textContent = line.text
     words.title = line.text
-    preview.replaceChildren(time, words)
+    preview.replaceChildren(time, ' ', words)
     const earlier = button('−0.1', () => nudge(-0.1), 'Move 0.1 seconds earlier')
     const later = button('+0.1', () => nudge(0.1), 'Move 0.1 seconds later')
     const clear = button('Clear', () => {
@@ -283,7 +323,7 @@ export function mountLyricsEditor({ load, begin, save, notice }) {
     }
     function update() {
       time.textContent = timeLabel(line.t)
-      preview.setAttribute('aria-label', `Preview line ${i + 1}, ${time.textContent}, ${line.text}`)
+      preview.setAttribute('aria-label', `Preview line ${i + 1}, ${preview.textContent}`)
       for (const b of [preview, earlier, later, clear]) b.disabled = line.t == null
     }
     update()
@@ -402,6 +442,12 @@ export function mountLyricsEditor({ load, begin, save, notice }) {
 
   return {
     isOpen: () => dialog.open,
+    get hasUnsavedChanges() {
+      if (opening || saving) return true
+      const session = draft?.session
+      return !!session && (session.dirty || session.text !== draft.initialText ||
+        (session.step === 'paste' && text.value !== session.text))
+    },
     get session() { return draft?.session },
     close,
     pause() {
@@ -428,6 +474,7 @@ export function mountLyricsEditor({ load, begin, save, notice }) {
           transport: { ...transport, onEnd: (cb) => { draft.onEnd = cb } },
           onReview: render
         })
+        draft.initialText = draft.session.text
         dialog.showModal()
         render()
         return true

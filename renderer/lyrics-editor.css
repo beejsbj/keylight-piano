@@ -19,7 +19,8 @@
 #lyricsEditor section:not([hidden]) { display: flex; flex-direction: column; flex: 1; min-height: 0; gap: var(--s2); }
 #lyricsEditor button { min-width: 44px; min-height: 44px; padding-inline: var(--s3); white-space: nowrap; }
 #lyricsEditor button:disabled { cursor: default; }
-#lyricsEditor button:not(.primary):disabled { opacity: .38; }
+/* The preview also labels the row. Its text must stay readable before timing a line. */
+#lyricsEditor button:not(.primary, .le-preview):disabled { opacity: .38; }
 #lyricsEditor button:focus-visible { outline-offset: -3px; }
 #lyricsEditor h2 { margin: 0; font-size: var(--fs-headline); overflow-wrap: anywhere; }
 #lyricsEditor h2:focus { outline: none; }

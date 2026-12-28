@@ -2,6 +2,7 @@
 // the MIDI shim, file exports through the share sheet, WebAudio recovery after interruptions, and a stand-in for the
 // camera/device API that WKWebView leaves out on a custom-scheme page.
 import { requestMIDIAccess, onNativeEvent, nativeRequest } from './ios-midi.js'
+import { blockAudioResume } from './audio-recovery.js'
 import { exportBlob } from './ios-export.js'
 import { incomingMime } from './incoming-types.js'
 import { SHARE_LIMIT_BYTES } from './export-limit.js'
@@ -47,18 +48,19 @@ const resume = (gesture = false) => {
   const attempt = interruption
   for (const ctx of contexts) if (ctx.state !== 'running' && ctx.state !== 'closed') {
     ctx.resume().then(() => {
-      if (gesture && ctx.state === 'running' && interruption === attempt) interrupted = false
+      if (gesture && ctx.state === 'running' && interruption === attempt) { interrupted = false; blockAudioResume(false) }
     }).catch(() => {})
   }
 }
 onNativeEvent((event) => {
   if (event?.kind !== 'audio') return
-  if (event.state === 'interrupted') { interrupted = true; interruption++ }
+  if (event.state === 'interrupted') { interrupted = true; blockAudioResume(true); interruption++ }
   if (event.state === 'resumed') {
     interrupted = false
+    blockAudioResume(event.shouldResume !== true)
     if (event.shouldResume === true) resume()
   }
-  if (event.state === 'active') { interrupted = false; resume() }
+  if (event.state === 'active') { interrupted = false; blockAudioResume(false); resume() }
 })
 // a touch is a user gesture: it also brings back a context that was interrupted while the page was in front
 document.addEventListener('pointerdown', () => resume(true), { capture: true, passive: true })
@@ -98,6 +100,7 @@ incomingFile.acknowledge = async (file) => {
   if (token === undefined) return
   await nativeRequest('incomingDone', { token })
   incomingTokens.delete(file)
+  if (token === recoveredTake?.token) recoveredTake = null
 }
 Object.defineProperty(globalThis, 'keylightIncomingFile', { value: incomingFile, configurable: true })
 const claimed = new Set()
@@ -134,14 +137,21 @@ async function readIncoming(info, discardOversize) {
   return file
 }
 
+// Only the unfinished native take present at launch can be saved after
+// leaving the beta. A shared file, a copied name or an import option cannot
+// claim that exception. A failed save keeps the same take available to retry.
+let recoveredTake = null
+incomingFile.isPendingTake = (info) => !!recoveredTake && info === recoveredTake
+incomingFile.isRecoveredTake = (file) => !!recoveredTake && incomingTokens.get(file) === recoveredTake.token
 incomingFile.readRecording = (info) => readIncoming(info, async () => { throw new Error(tooLarge) })
 incomingFile.recoverRecording = nativeRequest('incomingList').then((list) => {
   let recording
   if (Array.isArray(list)) for (const info of list) {
     if (!info?.recording) claimIncoming(info)
-    else if (!recording) recording = info
+    else if (!recording && typeof info.token === 'string' && info.token) recording = info
     else if (typeof info.token === 'string') void nativeRequest('incomingDone', { token: info.token }).catch(() => {})   // one recovered recording at most
   }
+  recoveredTake = recording || null
   return recording
 }).catch(() => {})
 
@@ -149,23 +159,31 @@ incomingFile.recoverRecording = nativeRequest('incomingList').then((list) => {
 // needed, so a fault there can never stop the MIDI and audio code above.
 const BACKUP_EXTENSION = '.keylightbackup'
 // A Keylight backup opened from the Files app, Mail or AirDrop ("Open in Keylight"): asks, restores, then reloads the page as the
-// Restore button in Settings does. The host's copy is released either way.
+// Restore button in Settings does. The host's copy is released either way, and released BEFORE the success alert and the reload:
+// the reload would otherwise cut the incomingDone request off and leave the staged backup to be offered again at the next start.
 async function restoreIncomingBackup(file, token) {
+  let message = '', restored = false
   try {
     const { restoreBackup, BackupError, chooseRestore } = await import('./backup.js')
     const { saveImportedBatch, listImported } = await import('./importer.js')
     try {
       // the same dialog as Settings > Restore a backup: replace with the backup, keep both, or cancel
       const result = await restoreBackup(file, { saveSongs: saveImportedBatch, listSongs: listImported, storage: localStorage, choose: chooseRestore })
-      if (result.restored) { alert(result.songs ? `Restored ${result.songs} ${result.songs === 1 ? 'song' : 'songs'} and your settings and progress` : 'Restored your settings and progress'); location.reload() }
+      if (result.restored) {
+        restored = true
+        message = result.songs ? `Restored ${result.songs} ${result.songs === 1 ? 'song' : 'songs'} and your settings and progress` : 'Restored your settings and progress'
+      }
     } catch (error) {
       if (!(error instanceof Error)) throw error
-      alert(error instanceof BackupError ? error.message : 'That did not work: ' + error.message)
+      message = error instanceof BackupError ? error.message : 'That did not work: ' + error.message
     }
   } finally {
-    await nativeRequest('incomingDone', { token }).catch(() => {})
+    await nativeRequest('incomingDone', { token }).catch(() => {})     // cancel, error and success all end here, first
     incomingTokens.delete(file)
+  if (token === recoveredTake?.token) recoveredTake = null
   }
+  if (message) alert(message)
+  if (restored) location.reload()
 }
 onNativeEvent((event) => { if (event && event.kind === 'incoming') claimIncoming(event) })
 
